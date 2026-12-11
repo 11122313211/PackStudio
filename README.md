@@ -2,7 +2,7 @@
 
 # PackStudio
 
-**轻量级本地包装印前工作台 · 参数化刀版生成 × 图稿审计与色彩预检**
+**轻量级本地包装结构与拼版装配台 · 18 类参数化刀版 × 图稿审计与轻量色彩预检**
 
 [![CI](https://github.com/11122313211/PackStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/11122313211/PackStudio/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
@@ -16,7 +16,7 @@
 
 ---
 
-**PackStudio** 定位为**轻量级本地包装印前组装与色彩预检工作台**，将 **参数化刀版引擎（`packaging_engine`）** 与 **ICC 色彩引擎（`color_engine`）** 融为统一的 Photoshop 式三区桌面工作台：提供 **四阶段印前工作流**（渐进式披露 + 过期自动联动）与 **iOS 扁平磨砂玻璃深浅双主题**，仅依赖 4 个核心 Python 库（`Flask / Pillow / numpy / pikepdf`），全部在本地 `127.0.0.1` 离线安全运行。
+**PackStudio** 定位为**轻量级本地包装结构与拼版装配台**（无状态、按单出片），将 **参数化刀版引擎（`packaging_engine`）** 与 **轻量化 ICC 预检引擎（`color_engine`）** 融为统一的 Photoshop 式三区桌面工作台：提供 **四阶段印前工作流**（渐进式披露 + 过期自动联动）与 **iOS 扁平磨砂玻璃深浅双主题**，仅依赖 4 个核心 Python 库（`Flask / Pillow / numpy / pikepdf`），全部在本地 `127.0.0.1` 离线安全运行。
 
 <p align="center">
   <img src="docs/assets/preview-workbench.png" alt="PackStudio 包装印前工作台实景预览" width="920" />
@@ -167,6 +167,18 @@ npm run build
 - [x] 离屏高清渲染、CMYK 取色/转档链路、纯 NumPy CIEDE2000 与轻量化依赖治理
 - [ ] 工程文件 `.packstudio.json` 保存/恢复与浏览器草稿自动暂存
 - [ ] 一键打包印前交付包（ZIP：多格式刀版 + CMYK TIFF + 预检摘要）
+
+## 与配套项目的定位边界
+
+在包装与印刷印前工具矩阵中，三个核心仓库按 **「定标准 → 做装配 → 做审稿」** 明确分工、避免功能堆积：
+
+| 项目 | 定位 | 核心专注域 |
+|---|---|---|
+| **PackStudio**（本仓库） | **单件包装结构与拼版装配台**（无状态 · 4 核心依赖） | 从零生成 18 类参数化刀版、14 项机械校验、3D 折叠、图稿拖放落位、轻量 ICC 体检/软打样/CMYK 转档与五格式刀版出片 |
+| **[color-workshop](https://github.com/11122313211/color-workshop)** | **色彩工程与工艺中枢**（持久化 · 管设备与标准） | 工艺 ICC 生命周期库、零依赖二进制深度体检与 iccMAX/HDR（CICP·PQ·HLG）、LAB→CMYK 配方反查与 EMA 补偿、真 3D 色域、多轮印刷校准收敛、四光源光谱风险、PDF/X-4 与不可变工艺护照 |
+| **[printguard-pro](https://github.com/11122313211/printguard-pro)** | **纯前端审稿与 Illustrator 插件桥接台**（零构建 · 即开即用） | 任意 DXF 刀模逆向折叠、Adobe Illustrator CEP 直推、GS1 条码 BWR / CITO 压痕 / CIP3 墨区损耗审计，并消费 `color-workshop` 工艺护照门禁 |
+
+> 当需要进行设备工艺建档、专色配方反查、多轮印刷机校准收敛或签发工艺护照时，请使用 **[color-workshop](https://github.com/11122313211/color-workshop)**；本仓库坚持无状态轻量化定位，聚焦包装结构设计与按单出片。
 
 ## 参与贡献与许可
 
