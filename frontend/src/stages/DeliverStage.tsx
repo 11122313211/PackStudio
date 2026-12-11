@@ -1,23 +1,22 @@
-/** ⑤ 输出交付：刀版五格式 + 高清离屏展平位图 + 色彩闭环报告汇总。 */
+/** ④ 输出交付：紧凑矢量刀版导出、离屏高清展平 PNG、已转档 CMYK 产物汇集与发片前摘要。 */
 
 import { useState } from "react";
 import { useEditor } from "../store/editor";
-import { api, triggerDownload } from "../lib/api";
+import { api, triggerBlobDownload, triggerDownload } from "../lib/api";
 import { buildStructurePayload } from "../lib/boxPayload";
-import { renderOffscreen } from "../editor/renderer";
+import { canvasToPngBlob, renderOffscreen } from "../editor/renderer";
 import { Icon } from "../components/icons";
-import { loopVerdict, useStageViews } from "../flow/stages";
+import { preflightVerdict } from "../flow/stages";
 
-const FORMATS: { key: string; label: string; desc: string }[] = [
-  { key: "svg", label: "SVG", desc: "矢量刀版（切/压/糊分层）" },
-  { key: "dxf", label: "DXF", desc: "CAD 交换（R12）" },
-  { key: "pdf", label: "PDF", desc: "PDF 1.4 矢量刀版" },
-  { key: "pdf_spot", label: "专色 PDF", desc: "四色版分色（Cut/Valley/Mountain/Bleed）" },
-  { key: "cf2", label: "CF2", desc: "激光切割 XML" },
+const FORMATS: { key: string; label: string; sub: string; desc: string }[] = [
+  { key: "pdf_spot", label: "专色 PDF", sub: "印厂四版分色", desc: "四色版分色（Cut/Valley/Mountain/Bleed）" },
+  { key: "svg", label: "SVG", sub: "矢量分层", desc: "矢量刀版（切/压/糊分层）" },
+  { key: "dxf", label: "DXF", sub: "CAD R12", desc: "CAD 交换（R12）" },
+  { key: "pdf", label: "PDF", sub: "标准矢量", desc: "PDF 1.4 矢量刀版" },
+  { key: "cf2", label: "CF2", sub: "激光切割", desc: "激光切割 XML" },
 ];
 
 export function DeliverStage() {
-  const views = useStageViews();
   const boxSpec = useEditor((s) => s.boxSpec);
   const busy = useEditor((s) => s.busy);
   const setBusy = useEditor((s) => s.setBusy);
@@ -35,8 +34,8 @@ export function DeliverStage() {
   const validation = useEditor((s) => s.validation);
   const markExported = useEditor((s) => s.markExported);
   const setStage = useEditor((s) => s.setStage);
-  const verdict = useEditor(loopVerdict);
-  const [dpi, setDpi] = useState(150);
+  const verdict = useEditor(preflightVerdict);
+  const [dpi, setDpi] = useState(300);
   const [includeDieline, setIncludeDieline] = useState(true);
 
   const exportFormat = async (format: string) => {
@@ -53,95 +52,135 @@ export function DeliverStage() {
     }
   };
 
-  const flatten = () => {
-    // 独立世界坐标按目标 DPI 高清离屏重绘（彻底脱离屏幕缩放/平移裁切，不含网格与选框）
+  const flatten = async () => {
     const off = renderOffscreen({
       dieline,
       layers,
       dpi,
-      includeDieline,
+      includeDieline: includeDieline && Boolean(dieline),
     });
     if (!off) {
-      toast("画布尚未就绪", "error");
+      toast("画布暂无可导出内容", "error");
       return;
     }
-    off.canvas.toBlob((blob) => {
-      if (!blob) {
-        toast("展平 PNG 编码失败", "error");
-        return;
-      }
-      const url = URL.createObjectURL(blob);
-      triggerDownload(url, `flat_${off.effectiveDpi}dpi${includeDieline ? "_dieline" : ""}.png`);
-      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-      markExported();
-      const clampNote = off.clamped ? `（受浏览器画布上限约束，实际 ${off.effectiveDpi} DPI）` : "";
-      toast(`已展平导出 ${off.width}×${off.height}px${clampNote}`, "ok");
-    }, "image/png");
+    const blob = await canvasToPngBlob(off.canvas);
+    if (!blob) {
+      toast("展平 PNG 编码失败", "error");
+      return;
+    }
+    triggerBlobDownload(blob, `flat_${off.effectiveDpi}dpi${includeDieline && dieline ? "_dieline" : ""}.png`);
+    markExported();
+    const clampNote = off.clamped ? `（受画布上限约束，实际 ${off.effectiveDpi} DPI）` : "";
+    toast(`已导出展平图 ${off.width}×${off.height}px${clampNote}`, "ok");
   };
 
   const profile = profiles.find((p) => p.path === deviceProfilePath);
-  const artworkCount = layers.filter((l) => l.kind !== "proof" && l.kind !== "oog").length;
+  const convertedLayers = layers.filter((l) => Boolean(l.convertedOutput));
+  const hasAnything = Boolean(dieline) || layers.length > 0;
 
   return (
     <>
-      <p className="hint">刀版矢量格式（由引擎确定性生成）</p>
-      {FORMATS.map((f) => (
-        <div className="row" key={f.key}>
-          <button style={{ flex: "0 0 96px" }} disabled={busy || views.deliver.status === "locked"} onClick={() => void exportFormat(f.key)}>
-            {f.label}
+      <div className="row">
+        <span className="section-title" style={{ margin: 0, flex: 1 }}>
+          矢量刀版导出
+        </span>
+        {!dieline ? <span className="badge">需先生成刀版</span> : null}
+      </div>
+      <div className="export-grid">
+        {FORMATS.map((f) => (
+          <button
+            key={f.key}
+            className="export-btn"
+            disabled={busy || !dieline}
+            title={dieline ? f.desc : "请先在 ① 生成刀版"}
+            onClick={() => void exportFormat(f.key)}
+          >
+            <b>{f.label}</b>
+            <span>{f.sub}</span>
           </button>
-          <span className="hint" style={{ margin: 0, flex: 1 }}>
-            {f.desc}
-          </span>
-        </div>
-      ))}
+        ))}
+      </div>
+
       <div className="divider" />
-      <p className="hint">画布高清展平（按目标 DPI 独立离屏重绘，不受视口缩放裁切）</p>
+      <span className="section-title">高清展平图（PNG）</span>
       <div className="row">
         <label style={{ flex: "0 0 auto" }}>DPI</label>
-        <select value={dpi} onChange={(e) => setDpi(Number(e.target.value))} style={{ width: 90 }}>
+        <select value={dpi} onChange={(e) => setDpi(Number(e.target.value))} style={{ width: 82 }}>
           <option value={96}>96</option>
           <option value={150}>150</option>
           <option value={300}>300</option>
         </select>
-        <button style={{ flex: 1 }} disabled={views.deliver.status === "locked"} onClick={flatten}>
+        <button className="primary" style={{ flex: 1 }} disabled={!hasAnything} onClick={() => void flatten()}>
           展平导出 PNG
         </button>
       </div>
       <div className="row">
-        <label>
-          <input type="checkbox" checked={includeDieline} onChange={(e) => setIncludeDieline(e.target.checked)} />{" "}
-          包含矢量刀版线（取消勾选仅导出纯素材）
+        <label className="toggle-label">
+          <input
+            type="checkbox"
+            checked={includeDieline}
+            disabled={!dieline}
+            onChange={(e) => setIncludeDieline(e.target.checked)}
+          />
+          <span>叠加矢量刀版线（取消仅导出纯图稿）</span>
         </label>
       </div>
-      <p className="hint">展平绝不含打样/掩图/网格/选框；纯矢量刀版请用上方 SVG/PDF/DXF 交印厂。</p>
+
+      {convertedLayers.length > 0 ? (
+        <>
+          <div className="divider" />
+          <span className="section-title">已转档色彩产物（{convertedLayers.length}）</span>
+          <div className="check-list">
+            {convertedLayers.map((l) => (
+              <div className="row" key={l.id} style={{ margin: "2px 0" }}>
+                <button
+                  className="small ghost"
+                  style={{ flex: 1, textAlign: "left" }}
+                  onClick={() => {
+                    triggerDownload(
+                      api.downloadUrl(l.convertedOutput!.id, l.convertedOutput!.filename),
+                      l.convertedOutput!.filename,
+                    );
+                    markExported();
+                  }}
+                >
+                  <Icon name="share" size={12} /> {l.name}（{l.convertedOutput!.colorSpace || "ICC"} ·{" "}
+                  {l.convertedOutput!.filename}）
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
 
       <div className="divider" />
       <div className="row">
         <span className="section-title" style={{ margin: 0, flex: 1 }}>
-          色彩闭环报告
+          发片前检查
         </span>
         <span
           className={
             "badge " +
-            (verdict === "pass"
+            (verdict === "pass" || verdict === "verified"
               ? "ok"
               : verdict === "fail"
                 ? "bad"
-                : verdict === "run" || verdict === "stale"
+                : verdict === "warn" || verdict === "stale"
                   ? "warn"
                   : "")
           }
         >
-          {verdict === "pass"
-            ? "闭环通过"
-            : verdict === "fail"
-              ? "需修正"
-              : verdict === "stale"
-                ? "已过期"
-                : verdict === "run"
-                  ? "未测量"
-                  : "未开始"}
+          {verdict === "verified"
+            ? "实测通过"
+            : verdict === "pass"
+              ? "预检通过"
+              : verdict === "fail"
+                ? "实测超差"
+                : verdict === "stale"
+                  ? "已过期"
+                  : verdict === "warn"
+                    ? "越界偏高"
+                    : "待预检"}
         </span>
       </div>
       <div className="check-list">
@@ -151,59 +190,54 @@ export function DeliverStage() {
           <span className="cdetail">
             {dieline
               ? `${dielineName} · 机械校验${validation?.passed ? "通过" : "未通过"}`
-              : "未生成刀版"}
+              : "未生成刀版（仅可导出展平图稿）"}
           </span>
         </div>
-        <div className={"check-item " + (artworkCount > 0 ? "pass" : "")}>
+        <div className={"check-item " + (layers.length > 0 ? "pass" : "")}>
           <span className="dot" />
-          <span className="cid">素材</span>
+          <span className="cid">图稿</span>
           <span className="cdetail">
-            {artworkCount > 0 ? `${artworkCount} 图层${audit ? " · 已审计" : " · 未审计"}` : "未导入素材"}
-          </span>
-        </div>
-        <div className={"check-item " + (deviceProfilePath ? "pass" : "warn")}>
-          <span className="dot" />
-          <span className="cid">输出档案</span>
-          <span className="cdetail">
-            {deviceProfilePath
-              ? profile?.description || deviceProfilePath
-              : "未指定（打样以内置 sRGB 演示）"}
-          </span>
-        </div>
-        <div className={"check-item " + (proofStats ? (proofStale ? "warn" : verdict === "fail" ? "fail" : "pass") : "")}>
-          <span className="dot" />
-          <span className="cid">软打样</span>
-          <span className="cdetail">
-            {proofStats
-              ? `越界 ${(proofStats.oog_ratio * 100).toFixed(2)}% · 均值 ${proofStats.delta_e_mean}${proofStale ? "（已过期）" : ""}`
-              : "未打样"}
+            {layers.length > 0 ? `${layers.length} 图层${audit ? " · 已审计" : ""}` : "未导入图稿（仅刀版交付）"}
           </span>
         </div>
         <div
           className={
             "check-item " +
-            (verifyReport ? (verifyStale ? "warn" : verifyReport.passed ? "pass" : "fail") : "warn")
+            (verdict === "pass" || verdict === "verified"
+              ? "pass"
+              : verdict === "fail"
+                ? "fail"
+                : verdict === "warn" || verdict === "stale"
+                  ? "warn"
+                  : "")
           }
         >
           <span className="dot" />
-          <span className="cid">测量验证</span>
+          <span className="cid">色彩</span>
           <span className="cdetail">
+            {deviceProfilePath ? profile?.description || deviceProfilePath : "内置 sRGB"}
+            {proofStats
+              ? ` · 越界 ${(proofStats.oog_ratio * 100).toFixed(2)}%${proofStale ? "（已过期）" : ""}`
+              : " · 未软打样"}
             {verifyReport
-              ? `ΔE00 均值 ${verifyReport.report.stats.mean.toFixed(2)} · ${verifyReport.report.reference_name ?? "档案推导"}${verifyStale ? "（已过期）" : ""}`
-              : "未上传测量文件"}
+              ? ` · 实测 ΔE00 ${verifyReport.report.stats.mean.toFixed(2)}${verifyStale ? "（已过期）" : ""}`
+              : ""}
           </span>
         </div>
       </div>
-      {verdict === "fail" || verdict === "run" || verdict === "stale" ? (
+
+      {verdict === "fail" || verdict === "stale" || verdict === "warn" ? (
         <div className="loop-actions">
-          <button className="small" onClick={() => setStage("proof")}>
-            回 ④ {verdict === "stale" ? "重跑打样/验证" : "完成验证"}
+          <button className="small" onClick={() => setStage("preflight")}>
+            回 ③ {verdict === "stale" ? "重新预检" : "调整色彩参数"}
           </button>
         </div>
       ) : null}
-      <p className="hint" style={{ marginTop: 8 }}>
-        <Icon name="warn" size={11} /> 测量未通过、未测量或状态过期时交付，下游印刷色彩风险自担；建议完成闭环后再出片。
-      </p>
+      {verdict === "fail" || verdict === "stale" ? (
+        <p className="hint" style={{ marginTop: 6, color: "var(--warn)" }}>
+          <Icon name="warn" size={11} /> 当前预检已过期或实测超差，建议回 ③ 确认后再交印厂出片。
+        </p>
+      ) : null}
     </>
   );
 }

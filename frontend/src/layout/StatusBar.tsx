@@ -1,10 +1,20 @@
-/** 底部状态栏：后端健康（断线自动重试与点击重连）、光标坐标、单位、缩放、选中信息、机械校验与色彩闭环胶囊。 */
+/** 底部状态栏：后端健康（断线自动重连）、光标坐标、单位、缩放、全局吸管取色、机械校验与色彩预检胶囊。 */
 
 import { useCallback, useEffect, useState } from "react";
 import { useEditor } from "../store/editor";
 import { api } from "../lib/api";
 import { PT_PER_MM } from "../editor/types";
-import { loopVerdict } from "../flow/stages";
+import { preflightVerdict, type PreflightVerdict } from "../flow/stages";
+import { Icon } from "../components/icons";
+
+const VERDICT_META: Record<PreflightVerdict, { cls: string; text: string }> = {
+  idle: { cls: "", text: "待预检" },
+  pass: { cls: "pass", text: "预检通过" },
+  warn: { cls: "warn", text: "越界偏高" },
+  verified: { cls: "pass", text: "实测通过" },
+  fail: { cls: "fail", text: "实测超差" },
+  stale: { cls: "warn", text: "预检过期" },
+};
 
 export function StatusBar() {
   const cursor = useEditor((s) => s.cursor);
@@ -12,18 +22,28 @@ export function StatusBar() {
   const setUnits = useEditor((s) => s.setUnits);
   const zoom = useEditor((s) => s.camera.scale);
   const selected = useEditor((s) => s.layers.find((l) => l.id === s.selectionId) ?? null);
+  const picked = useEditor((s) => s.picked);
+  const setPicked = useEditor((s) => s.setPicked);
   const validation = useEditor((s) => s.validation);
-  const verdict = useEditor(loopVerdict);
+  const verdict = useEditor(preflightVerdict);
   const tool = useEditor((s) => s.tool);
+  const setStage = useEditor((s) => s.setStage);
+  const setBackendOnline = useEditor((s) => s.setBackendOnline);
 
   const [health, setHealth] = useState<"ok" | "down" | "checking">("checking");
 
   const checkHealth = useCallback(() => {
     api
       .health()
-      .then(() => setHealth("ok"))
-      .catch(() => setHealth("down"));
-  }, []);
+      .then(() => {
+        setHealth("ok");
+        setBackendOnline(true);
+      })
+      .catch(() => {
+        setHealth("down");
+        setBackendOnline(false);
+      });
+  }, [setBackendOnline]);
 
   useEffect(() => {
     checkHealth();
@@ -40,6 +60,7 @@ export function StatusBar() {
 
   const fmtPos = (mm: number) =>
     units === "pt" ? `${(mm * PT_PER_MM).toFixed(1)}pt` : `${mm.toFixed(1)}mm`;
+  const vMeta = VERDICT_META[verdict];
 
   return (
     <footer className="statusbar">
@@ -67,42 +88,71 @@ export function StatusBar() {
         单位：{units}
       </button>
       <span className="mono">{Math.round((zoom / 2.834645669) * 100)}%</span>
-      <span className="spacer" />
-      {selected ? (
-        <span>
-          选中：{selected.name}（{selected.w.toFixed(1)}×{selected.h.toFixed(1)}mm）
-        </span>
-      ) : (
-        <span>{TOOL_HINT[tool]}</span>
-      )}
-      {validation ? (
-        <span className={"status-pill " + (validation.passed ? "pass" : "fail")}>
-          校验{validation.passed ? "通过" : "未通过"}
+      {picked ? (
+        <span
+          className="picked-readout"
+          title={`RGB ${picked.rgb.join(", ")}${
+            picked.colorSpace === "CMYK" && picked.deviceValues?.length === 4
+              ? ` | CMYK ${picked.deviceValues.map((v) => `${v.toFixed(1)}%`).join(" / ")}${
+                  picked.tac != null ? ` (TAC ${picked.tac.toFixed(1)}%)` : ""
+                }`
+              : ""
+          }${
+            picked.lab
+              ? ` | L*${picked.lab[0].toFixed(2)} a*${picked.lab[1].toFixed(2)} b*${picked.lab[2].toFixed(2)}`
+              : ""
+          }`}
+        >
+          <span
+            className="swatch-mini"
+            style={{ background: `rgb(${picked.rgb[0]},${picked.rgb[1]},${picked.rgb[2]})` }}
+          />
+          <span className="picked-values mono">
+            RGB {picked.rgb.join(",")}
+            {picked.colorSpace === "CMYK" && picked.deviceValues?.length === 4
+              ? ` · CMYK ${picked.deviceValues.map((v) => v.toFixed(0)).join("/")}${
+                  picked.tac != null ? ` (${picked.tac.toFixed(0)}%)` : ""
+                }`
+              : ""}
+            {picked.lab
+              ? ` · L*${picked.lab[0].toFixed(1)} a*${picked.lab[1].toFixed(1)} b*${picked.lab[2].toFixed(1)}`
+              : " · 换算中…"}
+          </span>
+          <button
+            className="icon-btn"
+            style={{ padding: 1 }}
+            title="清除取色读数"
+            aria-label="清除取色读数"
+            onClick={() => setPicked(null)}
+          >
+            <Icon name="close" size={11} />
+          </button>
         </span>
       ) : null}
-      <span
-        className={
-          "status-pill " +
-          (verdict === "pass"
-            ? "pass"
-            : verdict === "fail"
-              ? "fail"
-              : verdict === "run" || verdict === "stale"
-                ? "warn"
-                : "")
-        }
-        title="色彩闭环状态（④ 打样验证）"
+      <span className="spacer" />
+      {selected ? (
+        <span className="status-hint">
+          选中：{selected.name}（{selected.w.toFixed(1)}×{selected.h.toFixed(1)}mm）
+        </span>
+      ) : !picked ? (
+        <span className="status-hint">{TOOL_HINT[tool]}</span>
+      ) : null}
+      {validation ? (
+        <button
+          className={"status-pill clickable " + (validation.passed ? "pass" : "fail")}
+          title="点击跳转到 ① 刀版结构查看机械校验"
+          onClick={() => setStage("structure")}
+        >
+          校验{validation.passed ? "通过" : "未通过"}
+        </button>
+      ) : null}
+      <button
+        className={"status-pill clickable " + vMeta.cls}
+        title="点击跳转到 ③ 色彩预检"
+        onClick={() => setStage("preflight")}
       >
-        {verdict === "idle"
-          ? "闭环未开始"
-          : verdict === "run"
-            ? "已模拟未测量"
-            : verdict === "stale"
-              ? "打样/验证已过期"
-              : verdict === "pass"
-                ? "闭环通过"
-                : "需修正"}
-      </span>
+        {vMeta.text}
+      </button>
     </footer>
   );
 }

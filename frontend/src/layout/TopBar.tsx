@@ -26,8 +26,8 @@ export function TopBar() {
   const zoomPct = Math.round((zoom / 2.834645669) * 100);
 
   const onFiles = (files: FileList | null) => {
-    // 导入动作归属闭环②：跳转到素材与审计阶段，审计结果就地呈现
-    setStage("content");
+    // 导入动作归属 ② 图稿与图层：跳转后审计结果就地呈现
+    setStage("artwork");
     void importFiles(files, { addLayers, dieline, setBusy, setAudit, toast });
     if (fileRef.current) {
       fileRef.current.value = "";
@@ -42,7 +42,7 @@ export function TopBar() {
       <span className="doc-name">{docName}</span>
       <div className="spacer" />
       <button className="ghost" onClick={() => fileRef.current?.click()} disabled={busy}>
-        <Icon name="import" size={13} /> 导入素材（PDF/图片）
+        <Icon name="import" size={13} /> 导入图稿（PDF/图片）
       </button>
       <input
         ref={fileRef}

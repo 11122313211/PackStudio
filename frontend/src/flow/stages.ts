@@ -1,19 +1,21 @@
-/** 五阶段色彩闭环工作流：阶段定义 + 软门控状态推导（纯函数，输入 store 快照）。
+/** 四阶段包装印前工作流：阶段定义 + 软门控状态推导（纯函数，输入 store 快照）。
  *
- *  软门控约定：locked 仅表示前置未满足 —— 阶段仍可点入查看（渐进式披露），
- *  但面板顶部显示原因提示，主体操作按钮禁用；已完成阶段随时可回跳修改。
+ *  定位：轻量本地包装印前组装与色彩预检工作台。
+ *  主流程：① 刀版结构 → ② 图稿与图层 → ③ 色彩预检（输出档案/软打样/可选实测） → ④ 输出交付。
  *
- *  闭环叙事：① 盒型 → ② 素材审计 → ③ 色彩管理 → ④ 打样验证（测量→反馈修正）
- *  → ⑤ 输出交付。
+ *  约定：
+ *  - ② 图稿与 ③ 色彩预检不设前置硬锁，允许先拖入 PDF 审计或先选定输出档案；
+ *  - CGATS 分光实测作为专业可选项：常规用户完成离屏软打样即可进入绿灯交付，不再被强迫上传实测文件；
+ *  - 任何刀版、图稿或色彩参数修改都会自动把旧打样/实测标为过期（stale），避免误放行出片。
  */
 
 import type { EditorState } from "../store/editor";
 import { useEditor } from "../store/editor";
 import { useShallow } from "zustand/react/shallow";
 
-export type StageId = "structure" | "content" | "color" | "proof" | "deliver";
+export type StageId = "structure" | "artwork" | "preflight" | "deliver";
 export type StageStatus = "locked" | "ready" | "done" | "issue";
-export type LoopVerdict = "idle" | "run" | "pass" | "fail" | "stale";
+export type PreflightVerdict = "idle" | "pass" | "warn" | "verified" | "fail" | "stale";
 
 export interface StageView {
   id: StageId;
@@ -29,18 +31,17 @@ export interface StageView {
   lockedReason: string;
 }
 
-export const STAGE_ORDER: StageId[] = ["structure", "content", "color", "proof", "deliver"];
+export const STAGE_ORDER: StageId[] = ["structure", "artwork", "preflight", "deliver"];
+
+/** 软打样色域越界警示线（超过 2% 提示调整意图或输出档案）。 */
+export const OOG_WARN_RATIO = 0.02;
 
 const META: Record<StageId, { index: number; label: string; title: string }> = {
-  structure: { index: 1, label: "盒型", title: "盒型结构" },
-  content: { index: 2, label: "素材", title: "素材与审计" },
-  color: { index: 3, label: "色彩", title: "色彩管理" },
-  proof: { index: 4, label: "打样", title: "打样验证" },
-  deliver: { index: 5, label: "交付", title: "输出交付" },
+  structure: { index: 1, label: "结构", title: "刀版结构" },
+  artwork: { index: 2, label: "图稿", title: "图稿与图层" },
+  preflight: { index: 3, label: "预检", title: "色彩预检" },
+  deliver: { index: 4, label: "交付", title: "输出交付" },
 };
-
-const hasArtwork = (s: EditorState): boolean =>
-  s.layers.some((l) => l.kind !== "proof" && l.kind !== "oog");
 
 /** PDF 审计是否带警告（宽松契约下安全取字段）。 */
 function auditWarnings(s: EditorState): number {
@@ -51,22 +52,19 @@ function auditWarnings(s: EditorState): number {
   return Array.isArray(warnings) ? warnings.length : 0;
 }
 
-/** 色彩闭环总体判定（状态栏胶囊 + ④ 横幅共用）。
- *  idle=未打样 · run=已模拟未测量 · pass=闭环通过 · fail=需修正 · stale=内容/参数已改，旧结果过期 */
-export function loopVerdict(s: EditorState): LoopVerdict {
-  if (!s.proofStats) {
-    return "idle";
-  }
-  if (s.proofStale) {
+/** 色彩预检总体判定（状态栏胶囊 + ③ 横幅 + ④ 交付清单共用）。
+ *  idle=未运行 · pass=软打样通过 · warn=色域越界偏高 · verified=分光实测通过 · fail=实测超差 · stale=已过期 */
+export function preflightVerdict(s: EditorState): PreflightVerdict {
+  if ((s.proofStats && s.proofStale) || (s.verifyReport && s.verifyStale)) {
     return "stale";
   }
   if (s.verifyReport) {
-    if (s.verifyStale) {
-      return "stale";
-    }
-    return s.verifyReport.passed ? "pass" : "fail";
+    return s.verifyReport.passed ? "verified" : "fail";
   }
-  return "run";
+  if (s.proofStats) {
+    return s.proofStats.oog_ratio > OOG_WARN_RATIO ? "warn" : "pass";
+  }
+  return "idle";
 }
 
 function view(
@@ -78,12 +76,13 @@ function view(
   return { id, ...META[id], status, summary, lockedReason };
 }
 
-/** 从 store 快照推导五阶段状态（RightPanel/FlowTracker/StatusBar 共用）。 */
+/** 从 store 快照推导四阶段状态（RightPanel/FlowTracker/StatusBar 共用）。 */
 export function deriveStageViews(s: EditorState): Record<StageId, StageView> {
-  const artwork = hasArtwork(s);
-  const verdict = loopVerdict(s);
+  const artworkCount = s.layers.length;
+  const verdict = preflightVerdict(s);
+  const chosenProfile = s.profiles.find((p) => p.path === s.deviceProfilePath);
 
-  /* ① 盒型结构：退出条件 = 刀版生成且 14 项机械校验通过 */
+  /* ① 刀版结构：退出条件 = 刀版生成且 14 项机械校验通过 */
   const structure = s.dieline
     ? s.validation?.passed
       ? view(
@@ -94,57 +93,47 @@ export function deriveStageViews(s: EditorState): Record<StageId, StageView> {
       : view("structure", "issue", "机械校验未通过")
     : view("structure", "ready");
 
-  /* ② 素材与审计：前置 = 刀版；退出条件 = 已有素材图层；审计有警告 → issue */
-  const artworkCount = s.layers.filter((l) => l.kind !== "proof" && l.kind !== "oog").length;
-  const content = !s.dieline
-    ? view("content", "locked", "", "先生成刀版（① 盒型），素材才有落位基准")
-    : !artwork
-      ? view("content", "ready", "")
+  /* ② 图稿与图层：不设刀版硬锁，允许先拖入 PDF 审计再定盒型；审计有警告 → issue */
+  const artwork =
+    artworkCount === 0
+      ? view("artwork", "ready", s.audit ? "已审计" : "")
       : auditWarnings(s) > 0
-        ? view("content", "issue", `${artworkCount} 图层 · 审计有警告`)
-        : view("content", "done", `${artworkCount} 图层${s.audit ? " · 已审计" : ""}`);
+        ? view("artwork", "issue", `${artworkCount} 图层 · 审计有警告`)
+        : view("artwork", "done", `${artworkCount} 图层${s.audit ? " · 已审计" : ""}`);
 
-  /* ③ 色彩管理：配置型阶段，永远可用；选定输出档案即视为完成 */
-  const chosenProfile = s.profiles.find((p) => p.path === s.deviceProfilePath);
-  const color = s.deviceProfilePath
-    ? view("color", "done", chosenProfile?.description || "已选输出档案")
-    : view("color", "ready", "未选输出档案");
-
-  /* ④ 打样验证：前置 = 素材 + 输出档案；过期或 verify 未通过 → issue */
-  let proof: StageView;
-  if (!artwork || !s.deviceProfilePath) {
-    const reasons: string[] = [];
-    if (!artwork) {
-      reasons.push("先导入素材（② 素材）");
-    }
-    if (!s.deviceProfilePath) {
-      reasons.push("先选择输出设备档案（③ 色彩）");
-    }
-    proof = view("proof", "locked", "", reasons.join("，"));
-  } else if (verdict === "stale") {
-    proof = view("proof", "issue", s.proofStale ? "打样已过期 · 需重跑" : "测量已过期 · 需重验");
-  } else if (s.verifyReport) {
-    proof = s.verifyReport.passed
-      ? view("proof", "done", `ΔE00 均值 ${s.verifyReport.report.stats.mean.toFixed(2)} · 闭环通过`)
-      : view("proof", "issue", `ΔE00 均值 ${s.verifyReport.report.stats.mean.toFixed(2)} · 需修正`);
-  } else if (s.proofStats) {
-    proof = view("proof", "done", `越界 ${(s.proofStats.oog_ratio * 100).toFixed(2)}% · 未测量`);
+  /* ③ 色彩预检：不设硬锁，随时可配置输出档案/体检/取色；有图稿即可跑软打样 */
+  let preflight: StageView;
+  if (verdict === "stale") {
+    preflight = view("preflight", "issue", s.proofStale ? "打样已过期 · 需重跑" : "实测已过期 · 需重验");
+  } else if (verdict === "fail" && s.verifyReport) {
+    preflight = view("preflight", "issue", `实测超差 · ΔE00 ${s.verifyReport.report.stats.mean.toFixed(2)}`);
+  } else if (verdict === "verified" && s.verifyReport) {
+    preflight = view("preflight", "done", `实测通过 · ΔE00 ${s.verifyReport.report.stats.mean.toFixed(2)}`);
+  } else if (verdict === "warn" && s.proofStats) {
+    preflight = view("preflight", "issue", `色域越界 ${(s.proofStats.oog_ratio * 100).toFixed(1)}%`);
+  } else if (verdict === "pass" && s.proofStats) {
+    preflight = view("preflight", "done", `越界 ${(s.proofStats.oog_ratio * 100).toFixed(2)}% · 预检通过`);
   } else {
-    proof = view("proof", "ready", "");
+    preflight = view(
+      "preflight",
+      "ready",
+      s.deviceProfilePath ? chosenProfile?.description || "已选输出档案" : "",
+    );
   }
 
-  /* ⑤ 输出交付：前置 = 刀版；导出过 → done */
-  const deliver = !s.dieline
-    ? view("deliver", "locked", "", "先生成刀版（① 盒型）才有可交付产物")
-    : s.exportCount > 0
-      ? view(
-          "deliver",
-          "done",
-          `已导出 ${s.exportCount} 次${verdict === "run" ? " · 建议先完成测量验证" : verdict === "stale" ? " · 打样已过期" : ""}`,
-        )
-      : view("deliver", "ready", "", "");
+  /* ④ 输出交付：有刀版或图稿即可交付（刀版矢量需 ①，高清展平支持任意内容） */
+  const deliver =
+    !s.dieline && artworkCount === 0
+      ? view("deliver", "locked", "", "先在 ① 生成刀版或 ② 导入图稿，再输出交付产物")
+      : s.exportCount > 0
+        ? view(
+            "deliver",
+            "done",
+            `已导出 ${s.exportCount} 次${verdict === "stale" ? " · 预检已过期" : verdict === "fail" ? " · 实测超差" : ""}`,
+          )
+        : view("deliver", "ready");
 
-  return { structure, content, color, proof, deliver };
+  return { structure, artwork, preflight, deliver };
 }
 
 /** 状态推导依赖的字段（浅比较订阅，任一变化才重渲染；光标移动等高频更新不触发）。 */
@@ -164,7 +153,7 @@ const FLOW_KEYS = [
   "profiles",
 ] as const;
 
-/** React 侧订阅钩子：按依赖字段浅比较订阅，返回五阶段视图。 */
+/** React 侧订阅钩子：按依赖字段浅比较订阅，返回四阶段视图。 */
 export function useStageViews(): Record<StageId, StageView> {
   useEditor(useShallow((s) => FLOW_KEYS.map((k) => s[k])));
   return deriveStageViews(useEditor.getState());

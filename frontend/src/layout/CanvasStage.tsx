@@ -6,7 +6,6 @@ import { contentBox, renderScene } from "../editor/renderer";
 import { getPalette } from "../editor/theme";
 import { fitCamera } from "../editor/viewport";
 import { useStageInteraction } from "../editor/stageInteraction";
-import { registerMainCanvas } from "../editor/canvasRegistry";
 import { importFiles } from "../editor/importFiles";
 import { PT_PER_MM } from "../editor/types";
 
@@ -211,7 +210,7 @@ export function CanvasStage() {
       return;
     }
     const st = useEditor.getState();
-    st.setStage("content");
+    st.setStage("artwork");
     void importFiles(files, {
       addLayers: st.addLayers,
       dieline: st.dieline,
@@ -273,13 +272,7 @@ export function CanvasStage() {
         }}
         onDrop={handleDrop}
       >
-        <canvas
-          ref={(el) => {
-            (canvasRef as { current: HTMLCanvasElement | null }).current = el;
-            registerMainCanvas(el);
-          }}
-          style={{ cursor: cursorCss }}
-        />
+        <canvas ref={canvasRef} style={{ cursor: cursorCss }} />
         {!dieline && layers.length === 0 ? (
           <div className="stage-hint">
             <svg className="sh-glyph" width="46" height="36" viewBox="0 0 46 36" aria-hidden="true">
@@ -298,13 +291,13 @@ export function CanvasStage() {
             </svg>
             <b>PackStudio 包装印前工作台</b>
             <div className="sh-steps">
-              <span>生成刀版</span>
+              <span>刀版结构</span>
               <i>→</i>
-              <span>导入素材</span>
+              <span>导入图稿</span>
               <i>→</i>
-              <span>软打样 · 导出</span>
+              <span>色彩预检 · 交付</span>
             </div>
-            <span className="sh-sub">在右侧「盒型结构」开始，或直接将 PDF / 图片拖入画布</span>
+            <span className="sh-sub">在右侧「刀版结构」开始，或直接将 PDF / 图片拖入画布</span>
           </div>
         ) : null}
       </div>

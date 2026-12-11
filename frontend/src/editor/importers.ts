@@ -2,7 +2,7 @@
 
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { MM_PER_PT, uid } from "./types";
+import { uid } from "./types";
 import type { LayerBase } from "./types";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -73,5 +73,3 @@ export function toLayer(page: ImportedPage, kind: LayerBase["kind"] = "image"): 
   };
   return layer;
 }
-
-export { MM_PER_PT };

@@ -1,31 +1,29 @@
-/** ② 素材与审计：导入（PDF 自动色彩审计）、图层管理、逐图层 ICC 赋档/转换。 */
+/** ② 图稿与图层：PDF/图片导入（PDF 自动色彩审计）、图层管理、属性对齐与一键 ICC 转档。 */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEditor } from "../store/editor";
 import { api, triggerDownload, type PdfAuditReport } from "../lib/api";
 import { importFiles } from "../editor/importFiles";
 import { toLayer } from "../editor/importers";
+import { bitmapToPngBlob } from "../editor/renderer";
 import type { LayerBase } from "../editor/types";
 import { Icon } from "../components/icons";
-import { useStageViews } from "../flow/stages";
 
-const KIND_LABEL: Record<string, string> = {
+const KIND_LABEL: Record<LayerBase["kind"], string> = {
   image: "图片",
   pdf: "PDF",
-  proof: "打样",
-  oog: "色域",
 };
 
-export function ContentStage() {
-  const views = useStageViews();
-  const locked = views.content.status === "locked";
+export function ArtworkStage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const busy = useEditor((s) => s.busy);
   const audit = useEditor((s) => s.audit);
   const dieline = useEditor((s) => s.dieline);
+  const layers = useEditor((s) => s.layers);
   const addLayers = useEditor((s) => s.addLayers);
   const setAudit = useEditor((s) => s.setAudit);
   const setBusy = useEditor((s) => s.setBusy);
+  const setStage = useEditor((s) => s.setStage);
   const toast = useEditor((s) => s.toast);
 
   const onFiles = (files: FileList | null) => {
@@ -41,11 +39,11 @@ export function ContentStage() {
         <button
           className="primary"
           style={{ flex: 1 }}
-          disabled={locked || busy}
-          title={locked ? views.content.lockedReason : "导入客户 PDF / 图片素材"}
+          disabled={busy}
+          title="导入客户 PDF / 图片图稿（也支持直接拖入画布）"
           onClick={() => fileRef.current?.click()}
         >
-          <Icon name="import" size={13} /> 导入素材（PDF/图片）
+          <Icon name="import" size={13} /> 导入图稿（PDF/图片）
         </button>
         <input
           ref={fileRef}
@@ -56,17 +54,28 @@ export function ContentStage() {
           onChange={(e) => onFiles(e.target.files)}
         />
       </div>
-      <p className="hint">PDF 导入时自动执行色彩审计（OutputIntent / 内嵌档案 / 专色）。</p>
+      <p className="hint">
+        支持拖放画布；PDF 自动执行印前色彩审计（OutputIntent / 内嵌档案 / 专色）。
+        {!dieline ? "尚未生成刀版，图稿将按原尺寸放置，随时可在 ① 补建刀版后居中对齐。" : ""}
+      </p>
 
       {audit ? <AuditCard report={audit} /> : null}
 
       <div className="divider" />
       <LayerList />
+
+      {layers.length > 0 ? (
+        <div className="row" style={{ marginTop: 10 }}>
+          <button className="ghost" style={{ flex: 1 }} onClick={() => setStage("preflight")}>
+            下一步：色彩预检 <Icon name="chevron-down" size={12} style={{ transform: "rotate(-90deg)" }} />
+          </button>
+        </div>
+      ) : null}
     </>
   );
 }
 
-/* ---------------- 色彩审计卡 ---------------- */
+/* ---------------- PDF 色彩审计卡 ---------------- */
 
 function AuditCard({ report }: { report: PdfAuditReport }) {
   const num = (key: string): number | null =>
@@ -87,7 +96,7 @@ function AuditCard({ report }: { report: PdfAuditReport }) {
       <div className="divider" />
       <div className="row">
         <span className="section-title" style={{ margin: 0, flex: 1 }}>
-          色彩审计
+          PDF 色彩审计
         </span>
         {warnings.length > 0 ? (
           <span className="badge warn">{warnings.length} 警告</span>
@@ -108,8 +117,8 @@ function AuditCard({ report }: { report: PdfAuditReport }) {
           <span className="cid">OutputIntent</span>
           <span className="cdetail">
             {intents.length > 0
-              ? `${intents.length} 个${intents.some((i) => (i as Record<string, unknown>)["dest_profile"]) ? "（含目标档案）" : "（缺目标档案，建议补）"}`
-              : "未声明（未管理的 PDF）"}
+              ? `${intents.length} 个${intents.some((i) => (i as Record<string, unknown>)["dest_profile"]) ? "（含目标档案）" : "（缺目标档案）"}`
+              : "未声明（未管理 PDF）"}
           </span>
         </div>
         <div className={"check-item " + (spots.length > 0 ? "pass" : "")}>
@@ -129,7 +138,7 @@ function AuditCard({ report }: { report: PdfAuditReport }) {
               {deviceRgb ? `${deviceRgb} 页未管理 RGB` : ""}
               {deviceRgb && deviceCmyk ? " · " : ""}
               {deviceCmyk ? `${deviceCmyk} 页未管理 CMYK` : ""}
-              {!deviceRgb && !deviceCmyk ? "全部色彩已管理" : ""}
+              {!deviceRgb && !deviceCmyk ? "全部已管理" : ""}
             </span>
           </div>
         ) : null}
@@ -137,13 +146,13 @@ function AuditCard({ report }: { report: PdfAuditReport }) {
           <div className="check-item pass">
             <span className="dot" />
             <span className="cid">内嵌档案</span>
-            <span className="cdetail">{iccPages} 页含 ICC 内嵌 profile</span>
+            <span className="cdetail">{iccPages} 页含 ICC 内嵌档案</span>
           </div>
         ) : null}
       </div>
-      <details>
-        <summary className="hint" style={{ cursor: "pointer", margin: "6px 0" }}>
-          查看完整审计 JSON
+      <details className="fold-box">
+        <summary className="fold-summary">
+          <span>完整审计 JSON</span>
         </summary>
         <pre className="report-pre">{JSON.stringify(report, null, 1)}</pre>
       </details>
@@ -168,11 +177,11 @@ function LayerList() {
     <>
       <div className="row">
         <span className="section-title" style={{ margin: 0, flex: 1 }}>
-          图层（{layers.filter((l) => l.kind !== "proof" && l.kind !== "oog").length}）
+          图层（{layers.length}）
         </span>
       </div>
       {layers.length === 0 ? (
-        <p className="hint">尚无图层。导入 PDF/图片素材后会出现在这里。</p>
+        <p className="hint">尚无图稿。点击上方按钮或直接拖入 PDF / 图片到画布。</p>
       ) : null}
       <div className="layer-list">
         {display.map((l) => (
@@ -194,7 +203,7 @@ function LayerList() {
             <span className="lname" title={l.name}>
               {l.name}
             </span>
-            <span className="lkind">{l.convertedOutput?.colorSpace || KIND_LABEL[l.kind] || l.kind}</span>
+            <span className="lkind">{l.convertedOutput?.colorSpace || KIND_LABEL[l.kind]}</span>
             <input
               type="range"
               min={0}
@@ -251,7 +260,7 @@ function LayerList() {
       {selected ? (
         <>
           <LayerProps layer={selected} onChange={updateLayer} />
-          {selected.kind !== "proof" && selected.kind !== "oog" ? <LayerColorOps layer={selected} /> : null}
+          <LayerColorOps layer={selected} />
         </>
       ) : null}
     </>
@@ -265,36 +274,94 @@ function LayerProps({
   layer: LayerBase;
   onChange: (id: string, patch: Partial<LayerBase>, recordHistory?: boolean) => void;
 }) {
+  const dieline = useEditor((s) => s.dieline);
   const num = (v: string) => Number(v) || 0;
   const snap = () => useEditor.getState().snapshot();
+
+  const centerToDieline = () => {
+    if (!dieline || dieline.viewBox.w <= 0) {
+      return;
+    }
+    const vb = dieline.viewBox;
+    onChange(
+      layer.id,
+      {
+        x: vb.x + (vb.w - layer.w) / 2,
+        y: vb.y + (vb.h - layer.h) / 2,
+      },
+      true,
+    );
+  };
+
   return (
     <>
       <div className="divider" />
-      <p className="hint">选中图层属性（mm）</p>
+      <div className="row">
+        <span className="section-title" style={{ margin: 0, flex: 1 }}>
+          选中图层（mm）
+        </span>
+        {dieline && dieline.viewBox.w > 0 ? (
+          <button className="small ghost" onClick={centerToDieline} title="将选中图层居中对齐当前刀版">
+            居中对齐刀版
+          </button>
+        ) : null}
+      </div>
       <div className="grid2">
         <div className="field">
           <span>X</span>
-          <input type="number" step={0.5} value={Math.round(layer.x * 100) / 100} onFocus={snap} onChange={(e) => onChange(layer.id, { x: num(e.target.value) })} />
+          <input
+            type="number"
+            step={0.5}
+            value={Math.round(layer.x * 100) / 100}
+            onFocus={snap}
+            onChange={(e) => onChange(layer.id, { x: num(e.target.value) })}
+          />
         </div>
         <div className="field">
           <span>Y</span>
-          <input type="number" step={0.5} value={Math.round(layer.y * 100) / 100} onFocus={snap} onChange={(e) => onChange(layer.id, { y: num(e.target.value) })} />
+          <input
+            type="number"
+            step={0.5}
+            value={Math.round(layer.y * 100) / 100}
+            onFocus={snap}
+            onChange={(e) => onChange(layer.id, { y: num(e.target.value) })}
+          />
         </div>
         <div className="field">
           <span>宽 W</span>
-          <input type="number" step={0.5} min={0.1} value={Math.round(layer.w * 100) / 100} onFocus={snap} onChange={(e) => onChange(layer.id, { w: Math.max(0.1, num(e.target.value)) })} />
+          <input
+            type="number"
+            step={0.5}
+            min={0.1}
+            value={Math.round(layer.w * 100) / 100}
+            onFocus={snap}
+            onChange={(e) => onChange(layer.id, { w: Math.max(0.1, num(e.target.value)) })}
+          />
         </div>
         <div className="field">
           <span>高 H</span>
-          <input type="number" step={0.5} min={0.1} value={Math.round(layer.h * 100) / 100} onFocus={snap} onChange={(e) => onChange(layer.id, { h: Math.max(0.1, num(e.target.value)) })} />
+          <input
+            type="number"
+            step={0.5}
+            min={0.1}
+            value={Math.round(layer.h * 100) / 100}
+            onFocus={snap}
+            onChange={(e) => onChange(layer.id, { h: Math.max(0.1, num(e.target.value)) })}
+          />
         </div>
         <div className="field">
           <span>旋转 (°)</span>
-          <input type="number" step={1} value={layer.rotation} onFocus={snap} onChange={(e) => onChange(layer.id, { rotation: num(e.target.value) })} />
+          <input
+            type="number"
+            step={1}
+            value={layer.rotation}
+            onFocus={snap}
+            onChange={(e) => onChange(layer.id, { rotation: num(e.target.value) })}
+          />
         </div>
         <div className="field">
-          <span>不透明度 (0–1)</span>
-          <input type="number" step={0.05} min={0} max={1} value={layer.opacity} onFocus={snap} onChange={(e) => onChange(layer.id, { opacity: Math.min(1, Math.max(0, num(e.target.value))) })} />
+          <span>不透明度</span>
+          <span className="field-readonly">{Math.round(layer.opacity * 100)}%（列表滑杆调节）</span>
         </div>
       </div>
       {layer.convertedOutput ? (
@@ -318,52 +385,53 @@ function LayerProps({
   );
 }
 
-/* ---------------- 逐图层 ICC 赋档/转换（闭环②） ---------------- */
+/* ---------------- 逐图层 ICC 转档（默认继承全局输出档案） ---------------- */
 
 function LayerColorOps({ layer }: { layer: LayerBase }) {
   const profiles = useEditor((s) => s.profiles);
   const loadProfiles = useEditor((s) => s.loadProfiles);
-  const addLayer = useEditor((s) => s.addLayer);
+  const deviceProfilePath = useEditor((s) => s.deviceProfilePath);
+  const proofIntent = useEditor((s) => s.proofIntent);
   const proofBpc = useEditor((s) => s.proofBpc);
+  const addLayer = useEditor((s) => s.addLayer);
   const setBusy = useEditor((s) => s.setBusy);
   const busy = useEditor((s) => s.busy);
   const busyTask = useEditor((s) => s.busyTask);
+  const backendOnline = useEditor((s) => s.backendOnline);
   const toast = useEditor((s) => s.toast);
 
   const [op, setOp] = useState<"convert" | "assign" | "embed">("convert");
-  const [profilePath, setProfilePath] = useState("");
-  const [intent, setIntent] = useState("relative");
+  const [customProfile, setCustomProfile] = useState("");
+  const [customIntent, setCustomIntent] = useState("");
 
-  const usable = profiles.filter((p) => p.color_space.trim() !== "");
-  const chosen = usable.find((p) => p.path === profilePath);
+  useEffect(() => {
+    if (backendOnline || profiles.length === 0) {
+      void loadProfiles();
+    }
+  }, [backendOnline, profiles.length, loadProfiles]);
+
+  const usable = profiles.filter((p) => p.color_space.trim() !== "" && p.description !== "<unreadable>");
+  const activeProfilePath = customProfile || deviceProfilePath;
+  const activeIntent = customIntent || proofIntent;
+  const chosen = usable.find((p) => p.path === activeProfilePath);
   const targetIsCmyk = (chosen?.color_space.trim().toUpperCase() ?? "") === "CMYK";
 
   const run = async () => {
-    if (!layer.bitmap || !profilePath) {
+    if (!layer.bitmap || !activeProfilePath) {
       return;
     }
     setBusy(true, "convert");
     try {
-      // ImageBitmap → PNG 上传（无嵌入 ICC 的 RGB 图后端自动按 sRGB 源处理）
-      const c = document.createElement("canvas");
-      c.width = layer.bitmap.width;
-      c.height = layer.bitmap.height;
-      const ctx = c.getContext("2d");
-      if (!ctx) {
-        throw new Error("无法创建画布上下文");
-      }
-      ctx.drawImage(layer.bitmap as CanvasImageSource, 0, 0);
-      const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, "image/png"));
+      const blob = await bitmapToPngBlob(layer.bitmap);
       if (!blob) {
         throw new Error("图层位图编码失败");
       }
       const form = new FormData();
       form.append("file", new File([blob], `${layer.name}.png`, { type: "image/png" }));
       form.append("op", op);
-      form.append("profile_path", profilePath);
-      form.append("intent", intent);
+      form.append("profile_path", activeProfilePath);
+      form.append("intent", activeIntent);
       form.append("bpc", String(proofBpc));
-      // CMYK 转换自动写出无损 TIFF（由后端同时返回 sRGB 预览 PNG 回填画布）
       form.append("out_format", op === "convert" && targetIsCmyk ? "tif" : "png");
       const r = await api.convert(form);
       if (!r.report.ok) {
@@ -392,11 +460,11 @@ function LayerColorOps({ layer }: { layer: LayerBase }) {
       addLayer(newLayer);
       const extraHint =
         r.color_space === "CMYK"
-          ? "（已生成真 CMYK TIFF 供下载 + sRGB 预览图层）"
+          ? "（已生成真 CMYK TIFF 供交付下载 + sRGB 预览图层）"
           : r.assumed_src_srgb
-            ? "（源图无嵌入档案，已按 sRGB 转换）"
+            ? "（无嵌入档案，已按 sRGB 转换）"
             : "";
-      toast(`ICC ${op === "assign" ? "赋档" : op === "embed" ? "嵌档" : "转换"}完成${extraHint}`, "ok");
+      toast(`图层 ICC ${op === "assign" ? "赋档" : op === "embed" ? "嵌档" : "转换"}完成${extraHint}`, "ok");
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -407,41 +475,67 @@ function LayerColorOps({ layer }: { layer: LayerBase }) {
   return (
     <>
       <div className="divider" />
-      <p className="hint">图层 ICC 操作（结果作为新图层加入，原图层保留；CMYK 转换自动保存 TIFF 并附画布预览）</p>
       <div className="row">
-        <select value={op} onChange={(e) => setOp(e.target.value as typeof op)} aria-label="ICC 操作">
-          <option value="convert">转换（映射色彩）</option>
-          <option value="assign">赋档（仅重标注）</option>
-          <option value="embed">嵌档（写入档案）</option>
-        </select>
-        <select value={intent} onChange={(e) => setIntent(e.target.value)} disabled={op !== "convert"} aria-label="渲染意图">
-          <option value="perceptual">感知</option>
-          <option value="relative">相对比色</option>
-          <option value="saturation">饱和度</option>
-          <option value="absolute">绝对比色</option>
-        </select>
+        <span className="section-title" style={{ margin: 0, flex: 1 }}>
+          图层 ICC 转档
+        </span>
+        {chosen ? <span className="badge accent">{chosen.color_space.trim()}</span> : null}
       </div>
-      <div className="row">
-        <select value={profilePath} onChange={(e) => setProfilePath(e.target.value)} aria-label="目标 profile">
-          <option value="">— 选择目标 ICC profile —</option>
-          {usable.map((p) => (
-            <option key={p.path} value={p.path}>
-              {(p.description || p.path).slice(0, 46)}（{p.color_space.trim()}）
-            </option>
-          ))}
-        </select>
-        <button className="small ghost" onClick={() => void loadProfiles(true)} title="强制重新扫描系统 profile">
-          <Icon name="refresh" size={12} />
-        </button>
-      </div>
-      <div className="row">
+      <p className="hint" style={{ margin: "0 0 6px" }}>
+        目标档案：
+        {chosen
+          ? `${chosen.description || chosen.path}${!customProfile && deviceProfilePath ? "（继承 ③ 输出档案）" : ""}`
+          : "未指定（在下方选择或先在 ③ 指定输出档案）"}
+      </p>
+      <details className="fold-box" open={!activeProfilePath}>
+        <summary className="fold-summary">
+          <span>自定义操作与目标档案</span>
+          <span className="badge">{op === "convert" ? "转换" : op === "assign" ? "赋档" : "嵌档"}</span>
+        </summary>
+        <div className="row" style={{ marginTop: 6 }}>
+          <select value={op} onChange={(e) => setOp(e.target.value as typeof op)} aria-label="ICC 操作">
+            <option value="convert">转换（映射）</option>
+            <option value="assign">赋档（标注）</option>
+            <option value="embed">嵌档（写入）</option>
+          </select>
+          <select
+            value={customIntent || proofIntent}
+            onChange={(e) => setCustomIntent(e.target.value)}
+            disabled={op !== "convert"}
+            aria-label="渲染意图"
+          >
+            <option value="perceptual">感知</option>
+            <option value="relative">相对比色</option>
+            <option value="saturation">饱和度</option>
+            <option value="absolute">绝对比色</option>
+          </select>
+        </div>
+        <div className="row">
+          <select value={activeProfilePath} onChange={(e) => setCustomProfile(e.target.value)} aria-label="目标 profile">
+            <option value="">— 选择目标 ICC 档案 —</option>
+            {usable.map((p) => (
+              <option key={p.path} value={p.path}>
+                {(p.description || p.path).slice(0, 44)}（{p.color_space.trim()}）
+              </option>
+            ))}
+          </select>
+          <button className="small ghost" onClick={() => void loadProfiles(true)} title="强制重新扫描系统档案">
+            <Icon name="refresh" size={12} />
+          </button>
+        </div>
+      </details>
+      <div className="row" style={{ marginTop: 6 }}>
         <button
           className="primary"
           style={{ flex: 1 }}
-          disabled={busy || !profilePath || busyTask === "convert"}
+          disabled={busy || !activeProfilePath || busyTask === "convert"}
           onClick={() => void run()}
         >
-          {busy && busyTask === "convert" ? "处理中…" : "执行 ICC 操作"}
+          {busy && busyTask === "convert"
+            ? "处理中…"
+            : op === "convert" && targetIsCmyk
+              ? "转换为 CMYK（输出 TIFF）"
+              : "执行图层 ICC 操作"}
         </button>
       </div>
     </>

@@ -78,7 +78,7 @@ export interface EditorState {
   proofImage: ImageBitmap | null;
   oogImage: ImageBitmap | null;
 
-  /* UI（工作流五阶段 + 闭环数据 + 主题；不进 undo 快照） */
+  /* UI（四阶段工作流 + 预检数据 + 主题；不进 undo 快照） */
   stage: StageId;
   audit: PdfAuditReport | null;
   verifyReport: VerifyResponse | null;
@@ -86,6 +86,7 @@ export interface EditorState {
   exportCount: number;
   theme: ThemeName;
   toasts: Toast[];
+  backendOnline: boolean;
   busy: boolean;
   busyTask: string | null;
   fitRequest: number;
@@ -132,6 +133,7 @@ export interface EditorState {
 
   toast: (text: string, kind?: Toast["kind"]) => void;
   dismissToast: (id: string) => void;
+  setBackendOnline: (online: boolean) => void;
   setBusy: (busy: boolean, task?: string) => void;
 
   /* 工作流与主题 */
@@ -239,6 +241,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   exportCount: 0,
   theme: initialTheme(),
   toasts: [],
+  backendOnline: false,
   busy: false,
   busyTask: null,
   fitRequest: 0,
@@ -269,6 +272,9 @@ export const useEditor = create<EditorState>((set, get) => ({
         dielineFefco: String(data.metadata.fefco ?? ""),
         netSize: data.net_size_mm,
         validation: data.validation,
+        // 刀版尺寸变更后自动隐藏过期覆盖层，避免旧打样位图被拉伸覆盖在新刀版上
+        proofVisible: false,
+        oogVisible: false,
         ...stalePatch(s),
       }));
       toast(`已生成刀版：${get().dielineName}`, "ok");
@@ -370,7 +376,7 @@ export const useEditor = create<EditorState>((set, get) => ({
 
       const next: Partial<EditorState> = { ...patch };
       if (patch.proofStats !== undefined) {
-        // 新一轮软打样完成：打样自身刷新为最新，但若配置变了仍保留 verifyStale
+        // 新一轮软打样完成：打样自身刷新为最新，若配置变了仍保留 verifyStale
         next.proofStale = false;
       } else if (configChanged) {
         Object.assign(next, stalePatch(s));
@@ -386,6 +392,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     window.setTimeout(() => get().dismissToast(id), 4200);
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  setBackendOnline: (backendOnline) => set({ backendOnline }),
   setBusy: (busy, task) => set({ busy, busyTask: busy ? (task ?? null) : null }),
 
   /* 工作流与主题 */
@@ -455,6 +462,3 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   requestFit: () => set((s) => ({ fitRequest: s.fitRequest + 1 })),
 }));
-
-/** 便捷选择器：可见图层（渲染用）。 */
-export const selectVisibleLayers = (s: EditorState): LayerBase[] => s.layers;

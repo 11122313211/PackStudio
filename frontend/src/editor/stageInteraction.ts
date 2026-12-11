@@ -14,11 +14,6 @@ type Drag =
   | { mode: "guide"; axis: "x" | "y" }
   | null;
 
-export interface StageSize {
-  w: number;
-  h: number;
-}
-
 export function useStageInteraction(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
   const dragRef = useRef<Drag>(null);
   const [guidePreview, setGuidePreview] = useState<Guide | null>(null);
@@ -40,9 +35,6 @@ export function useStageInteraction(canvasRef: React.RefObject<HTMLCanvasElement
       for (let i = layers.length - 1; i >= 0; i -= 1) {
         const l = layers[i];
         if (!l.visible || l.locked || !l.bitmap) {
-          continue;
-        }
-        if (l.kind === "proof" || l.kind === "oog") {
           continue;
         }
         if (pointInRotatedLayer(world, l)) {

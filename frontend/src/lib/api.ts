@@ -311,3 +311,10 @@ export function triggerDownload(url: string, filename: string): void {
   a.click();
   a.remove();
 }
+
+/** 从内存 Blob 触发下载并延迟释放 ObjectURL。 */
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  triggerDownload(url, filename);
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}

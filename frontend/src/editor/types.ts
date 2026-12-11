@@ -15,7 +15,7 @@ export interface Vec2 {
   y: number;
 }
 
-export type LayerKind = "image" | "pdf" | "proof" | "oog";
+export type LayerKind = "image" | "pdf";
 
 export interface ConvertedOutput {
   id: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EditorState } from "../store/editor";
-import { deriveStageViews, loopVerdict } from "./stages";
+import { deriveStageViews, preflightVerdict } from "./stages";
 
 function makeState(overrides: Partial<EditorState> = {}): EditorState {
   return {
@@ -41,6 +41,7 @@ function makeState(overrides: Partial<EditorState> = {}): EditorState {
     exportCount: 0,
     theme: "dark",
     toasts: [],
+    backendOnline: true,
     busy: false,
     busyTask: null,
     fitRequest: 0,
@@ -66,50 +67,75 @@ const DUMMY_LAYER = {
   bitmap: null,
 };
 
-describe("五阶段色彩闭环软门控与过期联动", () => {
-  it("初始空状态：仅①和③可用，②④⑤锁定", () => {
+describe("四阶段包装印前工作流与色彩预检状态推导", () => {
+  it("初始空状态：①②③ 均可用（解除图稿假锁），仅 ④ 交付锁定", () => {
     const views = deriveStageViews(makeState());
     expect(views.structure.status).toBe("ready");
-    expect(views.content.status).toBe("locked");
-    expect(views.color.status).toBe("ready");
-    expect(views.proof.status).toBe("locked");
+    expect(views.artwork.status).toBe("ready");
+    expect(views.preflight.status).toBe("ready");
     expect(views.deliver.status).toBe("locked");
   });
 
-  it("打样与测量通过后进入 pass，内容变更标 stale 后④转为 issue", () => {
-    const passed = makeState({
+  it("先导入图稿未生成刀版时：② 正常完成且 ④ 解锁可导展平图", () => {
+    const views = deriveStageViews(makeState({ layers: [DUMMY_LAYER] }));
+    expect(views.artwork.status).toBe("done");
+    expect(views.deliver.status).toBe("ready");
+  });
+
+  it("常规用户仅跑软打样（无需上传 CGATS）：越界可控即直接绿灯 pass，高越界转 warn", () => {
+    const okState = makeState({
       dieline: DUMMY_DIELINE,
       dielineName: "直线盒",
       netSize: { width: 300, height: 200 },
       validation: { passed: true, checks: [], manual_review: [] },
       layers: [DUMMY_LAYER],
-      deviceProfilePath: "C:/Windows/System32/spool/drivers/color/RSWOP.icm",
-      proofStats: { oog_count: 0, oog_ratio: 0, delta_e_max: 1.2, delta_e_mean: 0.4, threshold: 4, metric: "de00" },
-      verifyReport: {
-        verdict: "PASS",
-        passed: true,
-        reference: "Fogra39",
-        tolerance: 5,
-        report: {
-          profile_description: "RSWOP",
-          intent: "relative_colorimetric",
-          bpc: true,
-          reference_name: "Fogra39",
-          patches: [],
-          stats: { count: 9, mean: 0.6, max: 1.1, stdev: 0.2, percentiles: { p95: 1.0 }, worst: [] },
-          iso: [],
-          passed: true,
-          tolerance: 5,
-          channel_diagnostics: null,
-        },
-      },
+      proofStats: { oog_count: 10, oog_ratio: 0.005, delta_e_max: 3.1, delta_e_mean: 0.9, threshold: 4, metric: "de00" },
     });
-    expect(loopVerdict(passed)).toBe("pass");
-    expect(deriveStageViews(passed).proof.status).toBe("done");
+    expect(preflightVerdict(okState)).toBe("pass");
+    expect(deriveStageViews(okState).preflight.status).toBe("done");
 
-    const stale = { ...passed, proofStale: true };
-    expect(loopVerdict(stale)).toBe("stale");
-    expect(deriveStageViews(stale).proof.status).toBe("issue");
-    expect(deriveStageViews(stale).proof.summary).toContain("已过期");
+    const highOog = {
+      ...okState,
+      proofStats: { oog_count: 500, oog_ratio: 0.08, delta_e_max: 9.2, delta_e_mean: 2.8, threshold: 4, metric: "de00" as const },
+    };
+    expect(preflightVerdict(highOog)).toBe("warn");
+    expect(deriveStageViews(highOog).preflight.status).toBe("issue");
+  });
+
+  it("进阶 CGATS 实测通过→verified，超差→fail，内容变更过期→stale", () => {
+    const baseReport = {
+      verdict: "PASS" as const,
+      passed: true,
+      reference: "Fogra39",
+      tolerance: 5,
+      report: {
+        profile_description: "RSWOP",
+        intent: "relative_colorimetric",
+        bpc: true,
+        reference_name: "Fogra39",
+        patches: [],
+        stats: { count: 9, mean: 0.6, max: 1.1, stdev: 0.2, percentiles: { p95: 1.0 }, worst: [] },
+        iso: [],
+        passed: true,
+        tolerance: 5,
+        channel_diagnostics: null,
+      },
+    };
+    const verified = makeState({
+      layers: [DUMMY_LAYER],
+      proofStats: { oog_count: 0, oog_ratio: 0, delta_e_max: 1.2, delta_e_mean: 0.4, threshold: 4, metric: "de00" },
+      verifyReport: baseReport,
+    });
+    expect(preflightVerdict(verified)).toBe("verified");
+    expect(deriveStageViews(verified).preflight.status).toBe("done");
+
+    const failed = { ...verified, verifyReport: { ...baseReport, verdict: "FAIL" as const, passed: false } };
+    expect(preflightVerdict(failed)).toBe("fail");
+    expect(deriveStageViews(failed).preflight.status).toBe("issue");
+
+    const stale = { ...verified, proofStale: true };
+    expect(preflightVerdict(stale)).toBe("stale");
+    expect(deriveStageViews(stale).preflight.status).toBe("issue");
+    expect(deriveStageViews(stale).preflight.summary).toContain("已过期");
   });
 });

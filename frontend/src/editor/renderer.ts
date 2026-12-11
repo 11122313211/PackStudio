@@ -71,7 +71,7 @@ export function contentBox(dieline: ParsedDieline | null, layers: LayerBase[]): 
   if (dieline && dieline.viewBox.w > 0) {
     return dieline.viewBox;
   }
-  const visible = layers.filter((l) => l.visible && l.bitmap && l.kind !== "proof" && l.kind !== "oog");
+  const visible = layers.filter((l) => l.visible && l.bitmap);
   if (visible.length === 0) {
     return { x: 0, y: 0, w: 210, h: 297 };
   }
@@ -150,7 +150,7 @@ function drawOverlays(
   proofVisible: boolean,
   oogVisible: boolean,
 ): void {
-  const box = contentBox(dieline, layers.filter((l) => l.kind !== "proof" && l.kind !== "oog"));
+  const box = contentBox(dieline, layers);
   if (proofVisible && proofImage) {
     const a = worldToScreen({ x: box.x, y: box.y }, camera);
     ctx.save();
@@ -173,7 +173,7 @@ function drawArtworkLayers(
   camera: Camera,
 ): void {
   for (const layer of layers) {
-    if (!layer.visible || !layer.bitmap || layer.kind === "proof" || layer.kind === "oog") {
+    if (!layer.visible || !layer.bitmap) {
       continue;
     }
     const origin = worldToScreen({ x: layer.x, y: layer.y }, camera);
@@ -286,10 +286,13 @@ export function renderScene(input: RenderInput): void {
   ctx.fillStyle = palette.well;
   ctx.fillRect(0, 0, viewW, viewH);
 
-  const box = contentBox(dieline, layers);
-  drawSheet(ctx, box, camera, palette);
-  if (input.showGrid) {
-    drawGrid(ctx, camera, viewW, viewH, box, palette);
+  const hasContent = Boolean(dieline) || layers.length > 0;
+  if (hasContent) {
+    const box = contentBox(dieline, layers);
+    drawSheet(ctx, box, camera, palette);
+    if (input.showGrid) {
+      drawGrid(ctx, camera, viewW, viewH, box, palette);
+    }
   }
   if (dieline) {
     drawPanelRects(ctx, dieline, camera);
@@ -323,8 +326,7 @@ export function renderScene(input: RenderInput): void {
  *  - 按目标 DPI 矢量重绘刀版 + 原分辨率重绘位图素材。
  */
 export function renderOffscreen(opts: OffscreenRenderOptions): OffscreenRenderResult | null {
-  const artworkLayers = opts.layers.filter((l) => l.kind !== "proof" && l.kind !== "oog");
-  const box = contentBox(opts.dieline, artworkLayers);
+  const box = contentBox(opts.dieline, opts.layers);
   if (box.w <= 0 || box.h <= 0) {
     return null;
   }
@@ -352,7 +354,7 @@ export function renderOffscreen(opts: OffscreenRenderOptions): OffscreenRenderRe
   ctx.fillRect(0, 0, width, height);
 
   const offCam: Camera = { x: box.x, y: box.y, scale: pxPerMm };
-  drawArtworkLayers(ctx, artworkLayers, offCam);
+  drawArtworkLayers(ctx, opts.layers, offCam);
 
   if (opts.includeDieline && opts.dieline) {
     // 以 96 DPI (~3.78 px/mm) 为参考基准按比例缩放线宽，高 DPI 下刀线保持清晰可读
@@ -390,6 +392,26 @@ export function sampleArtworkPixel(world: Vec2, layers: LayerBase[]): [number, n
   drawArtworkLayers(ctx, layers, cam);
   const px = ctx.getImageData(0, 0, 1, 1).data;
   return [px[0], px[1], px[2]];
+}
+
+/** 把 Canvas 异步编码为 PNG Blob。 */
+export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), "image/png");
+  });
+}
+
+/** 把位图（ImageBitmap / HTMLImageElement）编码为 PNG Blob（图层转档 / 下载复用）。 */
+export function bitmapToPngBlob(bitmap: ImageBitmap | HTMLImageElement): Promise<Blob | null> {
+  const canvas = document.createElement("canvas");
+  canvas.width = "naturalWidth" in bitmap ? bitmap.naturalWidth : bitmap.width;
+  canvas.height = "naturalHeight" in bitmap ? bitmap.naturalHeight : bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return Promise.resolve(null);
+  }
+  ctx.drawImage(bitmap as CanvasImageSource, 0, 0);
+  return canvasToPngBlob(canvas);
 }
 
 function drawGrid(

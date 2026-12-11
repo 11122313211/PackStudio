@@ -1,20 +1,17 @@
-/** 右侧工作流面板：五阶段步进器 + 当前阶段内容（一次只披露一个阶段）。
- *  软门控：locked 阶段可点入查看，但显示前置原因、禁用主体操作。 */
+/** 右侧工作流面板：四阶段步进器 + 当前阶段内容（一次只披露一个阶段）。 */
 
 import { useEditor } from "../store/editor";
 import { FlowTracker } from "../flow/FlowTracker";
 import { useStageViews } from "../flow/stages";
 import { StructureStage } from "../stages/StructureStage";
-import { ContentStage } from "../stages/ContentStage";
-import { ColorStage } from "../stages/ColorStage";
-import { ProofStage } from "../stages/ProofStage";
+import { ArtworkStage } from "../stages/ArtworkStage";
+import { PreflightStage } from "../stages/PreflightStage";
 import { DeliverStage } from "../stages/DeliverStage";
 
 const STAGE_COMPONENTS = {
   structure: StructureStage,
-  content: ContentStage,
-  color: ColorStage,
-  proof: ProofStage,
+  artwork: ArtworkStage,
+  preflight: PreflightStage,
   deliver: DeliverStage,
 } as const;
 
