@@ -21,20 +21,15 @@ from __future__ import annotations
 
 import logging
 import os  # noqa: F401（os.PathLike 注解引用，annotations 为惰性字符串）
-import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, Literal, TypeAlias
 
-import colour
 import numpy as np
 
 from packstudio.engines.color_engine import __version__
 from packstudio.engines.color_engine.errors import MeasurementError
 from packstudio.engines.color_engine.measurement.cgats import CgatsData
-
-# 设计 R3 兜底：屏蔽 colour-science 在旧 scipy 组合下的弃用警告噪音。
-warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"colour")
 
 logger = logging.getLogger("icct.measurement")
 
@@ -568,8 +563,83 @@ def _build_result(
 # ---------------------------------------------------------------------------
 
 
+def _ciede2000_numpy(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """标准 CIEDE2000 色差（Sharma, Wu & Dalal 2005；kL=kC=kH=1），纯 NumPy 矢量化实现。"""
+    l1, a1, b1 = a[:, 0], a[:, 1], a[:, 2]
+    l2, a2, b2 = b[:, 0], b[:, 1], b[:, 2]
+
+    c1 = np.hypot(a1, b1)
+    c2 = np.hypot(a2, b2)
+    c_bar = 0.5 * (c1 + c2)
+    c_bar7 = c_bar ** 7
+    pow25_7 = 25.0 ** 7
+    g = 0.5 * (1.0 - np.sqrt(c_bar7 / (c_bar7 + pow25_7)))
+
+    a1_p = (1.0 + g) * a1
+    a2_p = (1.0 + g) * a2
+    c1_p = np.hypot(a1_p, b1)
+    c2_p = np.hypot(a2_p, b2)
+
+    h1_p = np.degrees(np.arctan2(b1, a1_p)) % 360.0
+    h1_p = np.where((a1_p == 0.0) & (b1 == 0.0), 0.0, h1_p)
+    h2_p = np.degrees(np.arctan2(b2, a2_p)) % 360.0
+    h2_p = np.where((a2_p == 0.0) & (b2 == 0.0), 0.0, h2_p)
+
+    d_l = l2 - l1
+    d_c = c2_p - c1_p
+
+    c_prod = c1_p * c2_p
+    dh_raw = h2_p - h1_p
+    d_h_deg = np.where(
+        c_prod == 0.0,
+        0.0,
+        np.where(
+            np.abs(dh_raw) <= 180.0,
+            dh_raw,
+            np.where(dh_raw > 180.0, dh_raw - 360.0, dh_raw + 360.0),
+        ),
+    )
+    d_H = 2.0 * np.sqrt(c_prod) * np.sin(np.radians(0.5 * d_h_deg))
+
+    l_bar_p = 0.5 * (l1 + l2)
+    c_bar_p = 0.5 * (c1_p + c2_p)
+    h_sum = h1_p + h2_p
+    h_diff = np.abs(h1_p - h2_p)
+    h_bar_p = np.where(
+        c_prod == 0.0,
+        h_sum,
+        np.where(
+            h_diff <= 180.0,
+            0.5 * h_sum,
+            np.where(h_sum < 360.0, 0.5 * (h_sum + 360.0), 0.5 * (h_sum - 360.0)),
+        ),
+    )
+
+    t = (
+        1.0
+        - 0.17 * np.cos(np.radians(h_bar_p - 30.0))
+        + 0.24 * np.cos(np.radians(2.0 * h_bar_p))
+        + 0.32 * np.cos(np.radians(3.0 * h_bar_p + 6.0))
+        - 0.20 * np.cos(np.radians(4.0 * h_bar_p - 63.0))
+    )
+    d_theta = 30.0 * np.exp(-(((h_bar_p - 275.0) / 25.0) ** 2))
+    c_bar_p7 = c_bar_p ** 7
+    r_c = 2.0 * np.sqrt(c_bar_p7 / (c_bar_p7 + pow25_7))
+    l_minus_50_sq = (l_bar_p - 50.0) ** 2
+    s_l = 1.0 + (0.015 * l_minus_50_sq) / np.sqrt(20.0 + l_minus_50_sq)
+    s_c = 1.0 + 0.045 * c_bar_p
+    s_h = 1.0 + 0.015 * c_bar_p * t
+    r_t = -np.sin(np.radians(2.0 * d_theta)) * r_c
+
+    term_l = d_l / s_l
+    term_c = d_c / s_c
+    term_h = d_H / s_h
+    sq = term_l * term_l + term_c * term_c + term_h * term_h + r_t * term_c * term_h
+    return np.sqrt(np.maximum(sq, 0.0)).astype(np.float64)
+
+
 def delta_e_00(lab1: np.ndarray, lab2: np.ndarray) -> np.ndarray:
-    """CIEDE2000 色差（包装 colour.delta_E，method="CIE 2000"）。
+    """CIEDE2000 色差（Sharma 2005 标准公式，纯 NumPy 实现）。
 
     行为：
         输入自动转 float64；L 通道 clip 到 >=0（设计约定）。形状 (n, 3) 对
@@ -593,7 +663,7 @@ def delta_e_00(lab1: np.ndarray, lab2: np.ndarray) -> np.ndarray:
         )
     a[:, 0] = np.clip(a[:, 0], 0.0, None)
     b[:, 0] = np.clip(b[:, 0], 0.0, None)
-    return np.asarray(colour.delta_E(a, b, method="CIE 2000"), dtype=np.float64)
+    return _ciede2000_numpy(a, b)
 
 
 def reference_table(name: str) -> ReferenceSet:

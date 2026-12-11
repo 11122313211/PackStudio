@@ -1,7 +1,7 @@
 """measurement/verify.py 单元测试（TECH-DESIGN §7.1 verify 测试矩阵 + §4.9 契约）。
 
 覆盖：
-- ΔE00 已知值（Sharma 经典校验例 ≈2.0425）与 colour-science 直接对照、L clip、
+- ΔE00 已知值（Sharma 2005 官方基准对、零彩度/色相回绕/对称性）、L clip、
   形状校验（test_delta_e00_known / test_delta_e00_*）；
 - Fogra39 内置参考表 §6.1 表值抽查与 ISO12647_2_TOLERANCES（test_reference_table）；
 - verify_reference 纯 Lab 快捷路径（恒等判定、失败行、行数校验）；
@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import pathlib
 
-import colour
 import numpy as np
 import pytest
 
@@ -163,20 +162,34 @@ def test_delta_e00_known() -> None:
     assert float(delta_e_00(lab1, lab2)[0]) == pytest.approx(2.0425, abs=2e-4)
 
 
-def test_delta_e00_matches_colour_science() -> None:
-    """随机 Lab 对与 colour.delta_E(method='CIE 2000') 逐点一致。"""
-    rng = np.random.default_rng(20261107)
-    lab1 = np.column_stack(
-        [rng.uniform(0.0, 100.0, 64), rng.uniform(-128.0, 127.0, 64), rng.uniform(-128.0, 127.0, 64)]
-    )
-    lab2 = np.column_stack(
-        [rng.uniform(0.0, 100.0, 64), rng.uniform(-128.0, 127.0, 64), rng.uniform(-128.0, 127.0, 64)]
-    )
-    expected = colour.delta_E(lab1, lab2, method="CIE 2000")
+def test_delta_e00_sharma_2005_benchmark_pairs() -> None:
+    """Sharma, Wu & Dalal (2005) 官方 CIEDE2000 校验对（覆盖色相回绕、零彩度、高彩度、对称性）。"""
+    # 论文 Table 1 经典对：(Lab1, Lab2, 期望 ΔE00)
+    pairs = [
+        ((50.0, 2.6772, -79.7751), (50.0, 0.0, -82.7485), 2.0425),       # #1 蓝区旋转项 R_T
+        ((50.0, 3.1571, -77.2803), (50.0, 0.0, -82.7485), 2.8615),       # #2
+        ((50.0, 2.8361, -74.0200), (50.0, 0.0, -82.7485), 3.4412),       # #3
+        ((50.0, -1.3802, -84.2814), (50.0, 0.0, -82.7485), 1.0000),      # #4
+        ((50.0, 0.0, 0.0), (50.0, -1.0, 2.0), 2.3669),                   # #17 零彩度边界 (C'1=0)
+        ((50.0, -1.0, 2.0), (50.0, 0.0, 0.0), 2.3669),                   # #18 零彩度对称 (C'2=0)
+        ((50.0, 2.4900, -0.0010), (50.0, -2.4900, 0.0009), 7.1792),      # #19 色相跨越 180°
+        ((50.0, 2.4900, -0.0010), (50.0, -2.4900, 0.0010), 7.1792),      # #20 色相跨越 180° 边界翻转
+        ((50.0, 2.5000, 0.0000), (50.0, 0.0000, -2.5000), 4.3065),       # #21 0°/270° 色相回绕
+        ((60.2574, -34.0099, 36.2677), (60.4626, -34.1751, 39.4387), 1.2644),  # #25 绿区
+        ((63.0109, -31.0961, -5.8663), (62.8187, -29.7946, -4.0864), 1.2630),  # #26 青区
+        ((2.0776, 0.0795, -1.1350), (0.9033, -0.0636, -0.5514), 0.9082),       # #34 近黑区
+    ]
+    lab1 = np.asarray([p[0] for p in pairs], dtype=np.float64)
+    lab2 = np.asarray([p[1] for p in pairs], dtype=np.float64)
+    expected = np.asarray([p[2] for p in pairs], dtype=np.float64)
+
     got = delta_e_00(lab1, lab2)
-    assert got.shape == (64,)
+    assert got.shape == (len(pairs),)
     assert got.dtype == np.float64
-    assert np.allclose(got, np.asarray(expected, dtype=np.float64), rtol=0.0, atol=1e-12)
+    assert np.allclose(got, expected, rtol=0.0, atol=2e-4)
+    # 恒等与对称性
+    assert np.allclose(delta_e_00(lab1, lab1), 0.0, atol=1e-12)
+    assert np.allclose(got, delta_e_00(lab2, lab1), rtol=0.0, atol=1e-12)
 
 
 def test_delta_e00_input_normalization() -> None:
@@ -185,13 +198,11 @@ def test_delta_e00_input_normalization() -> None:
     assert single.shape == (1,)
     assert float(single[0]) == pytest.approx(2.0425, abs=2e-4)
 
-    # L=-5 → 仅 L 列 clip 为 0（b/a 不动）：与手工 clip 后的 colour 结果一致
+    # L=-5 → 仅 L 列 clip 为 0（a/b 不动）：与手工 clip 后的结果一致
     a = np.array([[-5.0, 10.0, -10.0]])
     b = np.array([[0.0, 0.0, 0.0]])
-    a_clipped = a.copy()
-    a_clipped[:, 0] = np.clip(a_clipped[:, 0], 0.0, None)
-    expected = colour.delta_E(a_clipped, b, method="CIE 2000")
-    assert np.allclose(delta_e_00(a, b), np.asarray(expected, dtype=np.float64))
+    a_clipped = np.array([[0.0, 10.0, -10.0]])
+    assert np.allclose(delta_e_00(a, b), delta_e_00(a_clipped, b), rtol=0.0, atol=1e-12)
     # 输入不被就地修改（clip 作用于副本）
     assert a[0, 0] == -5.0
 
@@ -306,14 +317,14 @@ def test_verify_reference_input_errors() -> None:
     assert excinfo.value.code == "NO_REFERENCE"
 
 
-def test_verify_reference_de00_consistent_with_colour() -> None:
-    """verify_reference 的 ΔE00 与 colour-science 直接计算一致（抽样对照）。"""
+def test_verify_reference_de00_consistent_with_delta_e_00() -> None:
+    """verify_reference 的 ΔE00 与 delta_e_00 直接计算一致（抽样对照）。"""
     lab = np.asarray([FOGRA39_LAB[t] for t in TARGETS], dtype=np.float64)
     lab[3] = (85.0, -8.0, 88.0)  # Y 行偏移
     result = verify_reference(lab)
     ref = np.asarray([FOGRA39_LAB[t] for t in TARGETS], dtype=np.float64)
-    expected = colour.delta_E(lab, ref, method="CIE 2000")
-    for verdict, exp in zip(result.patches, np.asarray(expected, dtype=np.float64)):
+    expected = delta_e_00(lab, ref)
+    for verdict, exp in zip(result.patches, expected):
         assert verdict.delta_e_00 == pytest.approx(float(exp), rel=1e-12)
 
 

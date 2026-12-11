@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from flask import Blueprint, request, Response
 
 from packstudio.api.common import ApiError, ok
@@ -59,19 +61,27 @@ def fold_preview():
     """3D 折叠预览（自包含 HTML，Three.js 走前端本地 /vendor/three.min.js）。"""
     payload = request.args
     try:
+        length = float(payload.get("length", 0))
+        width = float(payload.get("width", 0))
+        height = float(payload.get("height", 0))
+        if not all(math.isfinite(v) for v in (length, width, height)):
+            raise ValueError("尺寸必须为有限数字")
         spec_dict: dict[str, object] = {
             "model_code": payload.get("model_code", ""),
             "dimensions": {
-                "length": float(payload.get("length", 0)),
-                "width": float(payload.get("width", 0)),
-                "height": float(payload.get("height", 0)),
+                "length": length,
+                "width": width,
+                "height": height,
                 "unit": "mm",
             },
         }
         for key in _OPTIONAL_MM_FIELDS:
             raw = payload.get(key)
             if raw is not None and raw.strip() != "":
-                spec_dict[key] = float(raw)
+                val = float(raw)
+                if not math.isfinite(val):
+                    raise ValueError(f"{key} 必须为有限数字")
+                spec_dict[key] = val
     except ValueError as exc:
         raise ApiError("INVALID_REQUEST", f"尺寸或工艺参数格式非法：{exc}", status=400) from exc
 

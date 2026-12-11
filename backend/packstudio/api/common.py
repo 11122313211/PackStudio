@@ -40,8 +40,9 @@ _OUTPUT_DIR = Path(tempfile.gettempdir()) / "packstudio_outputs"
 #: 孤儿上传与导出生成物的清理阈值（6 小时）
 _UPLOAD_TTL_SECONDS = 6 * 3600
 _OUTPUT_TTL_SECONDS = 6 * 3600
-#: 输出目录清理节流间隔（避免高频写入重复遍历目录）
+#: 临时目录清理节流间隔（避免高频写入重复遍历目录）
 _SWEEP_INTERVAL_SECONDS = 300.0
+_last_upload_sweep: float = 0.0
 _last_output_sweep: float = 0.0
 
 #: 图像转换接口允许的输出扩展名白名单
@@ -115,9 +116,13 @@ def _safe_suffix(suffix: str) -> str:
     return safe if re.match(r"^\.[A-Za-z0-9]{1,8}$", safe) else ""
 
 
-def _sweep_uploads() -> None:
-    """尽力清理过期孤儿上传（不抛错）。"""
+def _sweep_uploads(*, force: bool = False) -> None:
+    """尽力清理过期孤儿上传（带节流，不抛错）。"""
+    global _last_upload_sweep
     now = time.time()
+    if not force and now - _last_upload_sweep < _SWEEP_INTERVAL_SECONDS:
+        return
+    _last_upload_sweep = now
     try:
         for p in _UPLOAD_DIR.iterdir():
             try:

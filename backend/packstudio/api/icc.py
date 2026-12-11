@@ -173,7 +173,7 @@ def convert():
     intent = _intent_from(request.form.get("intent"))
     bpc = (request.form.get("bpc") or "false").lower() == "true"
 
-    orig_ext = "." + (fs.filename or "img.png").rsplit(".", 1)[-1]
+    orig_ext = Path(fs.filename or "img.png").suffix or ".png"
     src = save_upload(fs, suffix=orig_ext)
     tmp_out = src.parent / ("out_" + src.stem + "." + out_fmt)
     assumed_src_srgb = False
@@ -268,6 +268,8 @@ def proof():
         threshold = float(request.form.get("oog_threshold") or 4.0)
     except ValueError as exc:
         raise ApiError("INVALID_THRESHOLD", "oog_threshold 必须是数字。") from exc
+    if not math.isfinite(threshold):
+        raise ApiError("INVALID_THRESHOLD", "oog_threshold 必须是有限数字。")
     threshold = min(max(threshold, 0.5), 20.0)
 
     # 安全像素上限保护：避免超高分辨率快照耗尽内存或阻塞请求
@@ -357,6 +359,8 @@ def pixel_lab():
     if not isinstance(rgb, list) or len(rgb) != 3:
         raise ApiError("INVALID_RGB", "rgb 必须是 [r, g, b]。")
     try:
+        if any(isinstance(v, bool) for v in rgb):
+            raise TypeError("boolean is not a channel value")
         values = [max(0, min(255, int(v))) for v in rgb]
     except (TypeError, ValueError) as exc:
         raise ApiError("INVALID_RGB", "rgb 必须是整数。") from exc
@@ -482,6 +486,8 @@ def verify_measurement():
             tolerance = float(tolerance_raw)
         except ValueError as exc:
             raise ApiError("INVALID_TOLERANCE", "tolerance 必须是数字。") from exc
+        if not math.isfinite(tolerance) or tolerance <= 0:
+            raise ApiError("INVALID_TOLERANCE", "tolerance 必须是大于 0 的有限数字。")
 
     result = verify_mod.verify_cgats(
         measured,

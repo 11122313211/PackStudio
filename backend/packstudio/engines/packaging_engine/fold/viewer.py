@@ -12,6 +12,7 @@ A 0–100% slider animates the fold progress ``t`` (fold angle = ``t * angle``).
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 
 from packstudio.engines.packaging_engine.exporters.svg import dieline_to_svg
@@ -257,7 +258,7 @@ _HTML = """<!DOCTYPE html>
 
   function setup() {
     if (!window.THREE) {
-      statusBox.textContent = 'Three.js 未能从 CDN 加载，请检查网络连接。';
+      statusBox.textContent = 'Three.js 未能加载，请检查本地静态资源或网络连接。';
       return;
     }
     if (!MODEL.available) return;
@@ -301,7 +302,7 @@ def dieline_to_preview_html(dieline: Dieline, spec: StructureSpec | None = None)
     # Prevent a literal </script> inside the JSON from closing the tag.
     model_json = model_json.replace("</", "<\\/")
     html = (
-        _HTML.replace("__TITLE__", dieline.model_code)
+        _HTML.replace("__TITLE__", html_lib.escape(dieline.model_code))
         .replace("__THREE__", THREE_CDN)
         .replace("__SVG__", svg)
         .replace("__MODEL__", model_json)

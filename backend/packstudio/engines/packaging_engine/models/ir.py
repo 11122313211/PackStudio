@@ -7,6 +7,7 @@ Contract:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -56,16 +57,19 @@ class Dimensions:
             )
         try:
             scale = MM_PER_UNIT[unit]
-            length = float(data["length"]) * scale
-            width = float(data["width"]) * scale
-            height = float(data["height"]) * scale
+            raw_l, raw_w, raw_h = data["length"], data["width"], data["height"]
+            if any(isinstance(v, bool) for v in (raw_l, raw_w, raw_h)):
+                raise TypeError("boolean is not a dimension")
+            length = float(raw_l) * scale
+            width = float(raw_w) * scale
+            height = float(raw_h) * scale
         except (TypeError, ValueError) as exc:
             raise RequestValidationError(
                 "INVALID_DIMENSIONS", "长、宽、高必须是数字。", {"field": "dimensions"}
             ) from exc
-        if min(length, width, height) <= 0:
+        if not all(math.isfinite(v) for v in (length, width, height)) or min(length, width, height) <= 0:
             raise RequestValidationError(
-                "INVALID_DIMENSIONS", "长、宽、高必须大于 0。", {"field": "dimensions"}
+                "INVALID_DIMENSIONS", "长、宽、高必须是大于 0 的有限数字。", {"field": "dimensions"}
             )
         return cls(
             length=length,
@@ -122,7 +126,19 @@ class StructureSpec:
 
         def _param(name: str, default: float) -> float:
             raw = data.get(name, nested.get(name, default))
-            return float(default if raw is None else raw)
+            if raw is None:
+                return float(default)
+            if isinstance(raw, bool):
+                raise RequestValidationError("INVALID_SPEC", f"工艺参数 {name} 必须是数字。", {"field": name})
+            try:
+                val = float(raw)
+            except (TypeError, ValueError) as exc:
+                raise RequestValidationError("INVALID_SPEC", f"工艺参数 {name} 必须是数字。", {"field": name}) from exc
+            if not math.isfinite(val) or val < 0:
+                raise RequestValidationError(
+                    "INVALID_SPEC", f"工艺参数 {name} 必须是非负有限数字。", {"field": name}
+                )
+            return val
 
         extras = {k: v for k, v in data.items() if k not in known}
         return cls(

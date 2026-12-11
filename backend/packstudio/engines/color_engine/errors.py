@@ -1,12 +1,7 @@
-# 本文件由开发 subagent C 依据 TECH-DESIGN.md §2.1 逐字转录创建（2026-11-07）。
-# 背景：errors.py 属共享基础设施，未划入任何 subagent 的独占文件清单，
-# 但 measurement/ 模块 import 时即依赖此异常层级，缺少它无法运行任何测试。
-# 内容为设计文档 §2.1 的机械转录；如模块属主后续提交正式版本，以其为准。
-"""公共异常层级（TECH-DESIGN §2.1）。
+"""公共异常层级。
 
 零第三方依赖，供所有层使用。约定：
-- ``code`` 为稳定的机器码，CLI ``--json`` 与 Web API 错误响应原样输出，
-  契约稳定不得改名。
+- ``code`` 为稳定的机器码，Web API 错误响应原样输出，契约稳定不得改名。
 - ``detail`` 为可选结构化上下文 dict（如 ``{"path": ..., "offset": 123}``）。
 """
 from __future__ import annotations
@@ -25,7 +20,6 @@ __all__ = [
     "MeasurementError",
     "CgatsParseError",
     "PdfAuditError",
-    "VizError",
 ]
 
 
@@ -108,10 +102,3 @@ class PdfAuditError(IccToolkitError):
     """PDF 审计失败（打不开、加密且无口令）。"""
 
     code = "PDF_AUDIT"
-
-
-# ---- viz 层 ----
-class VizError(IccToolkitError):
-    """可视化层错误（采样/绘图失败、色空间不匹配等）。"""
-
-    code = "VIZ"

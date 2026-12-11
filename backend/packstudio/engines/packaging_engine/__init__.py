@@ -1,3 +1,3 @@
-"""aiskill-packaging: AI Skill for packaging design (dielines, validation, content, BOM/SOP, CMF)."""
+"""PackStudio 参数化包装刀版引擎（几何生成、机械校验、3D 折叠、五格式矢量导出）。"""
 
 __version__ = "0.1.0"

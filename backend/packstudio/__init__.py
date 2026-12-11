@@ -1,8 +1,8 @@
-"""PackStudio — 包装印前工作台。
+"""PackStudio — 轻量级本地包装印前组装与色彩预检工作台。
 
-合并 ICC工具集 与 aiskill-packaging 两个引擎的统一印前工作台：
-刀版生成（packaging_engine）+ 色彩管理（color_engine）+ PS 式画布前端。
+融合参数化刀版引擎（packaging_engine）与 ICC 色彩引擎（color_engine），
+以四阶段工作流与 PS 式交互画布完成刀版生成、图稿审计、软打样与印前交付。
 """
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

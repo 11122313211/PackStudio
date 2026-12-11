@@ -30,11 +30,3 @@ class ValidationFailedError(PackagingError):
 
 class ExportError(PackagingError):
     """A file export failed."""
-
-
-class ProviderError(PackagingError):
-    """A CMF/visual provider is missing, misconfigured, or returned an error."""
-
-
-class KnowledgeMissingError(PackagingError):
-    """A required knowledge-base entry is absent."""

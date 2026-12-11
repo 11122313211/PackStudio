@@ -60,6 +60,14 @@ def create_app() -> Flask:
             return fail("INVALID_ORIGIN", "禁止非本机来源的跨站写请求。", status=403)
         return None
 
+    @app.after_request
+    def _security_headers(resp):
+        """最小防御响应头（本机工作台纵深防御）。"""
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        return resp
+
     from packstudio.api import boxes, dieline, export, icc, pdf
 
     app.register_blueprint(boxes.bp)
@@ -124,8 +132,12 @@ def _register_frontend(app: Flask) -> None:
     def assets(subpath: str):
         if subpath.startswith("api/") or subpath == "api":
             return fail("NOT_FOUND", "接口不存在。", status=404)
-        target = dist / subpath
-        if target.is_file():
+        dist_resolved = dist.resolve()
+        try:
+            target = (dist / subpath).resolve()
+        except OSError:
+            return fail("INVALID_PATH", "非法路径。", status=400)
+        if target.is_relative_to(dist_resolved) and target.is_file():
             return send_from_directory(dist, subpath)
         # SPA 回退
         if (dist / "index.html").is_file():

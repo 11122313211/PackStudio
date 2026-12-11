@@ -7,7 +7,6 @@
 * SVG ``exporters.svg`` viewBox 直接用 y-up 坐标导致显示上下镜像
 * ``validator.checks`` 出血/安全区两项恒 True 空壳
 * ``validator.check_net_dimension_consistency`` 期望值漏减 shrink
-* ``bom.models.blank_area_mm2`` 展开面积公式与引擎几何脱节
 * 枕式/食品盒/屋顶盒重合零面积线段
 * ``fold.model`` 山谷方向推断（翻板应向后折=山折）与水平面板折线角度
 """
@@ -270,24 +269,6 @@ def test_fold_angle_roof_ridge_is_panel_fold():
     assert _fold_angle(_crease("CREASE_FRONT_TOP_FLAP"), horizontal) == 180.0
     # 普通竖直面板折 90°
     assert _fold_angle(_crease("CREASE_LEFT_PANEL"), vertical) == 90.0
-
-
-# ---------------------------------------------------------------------------
-# BOM 展开面积与引擎几何一致
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("code", IMPLEMENTED_CODES)
-def test_blank_area_matches_rendered_bounds(code):
-    """BOM 展开面积必须等于引擎渲染刀版的实际外接矩形面积。"""
-    from packstudio.engines.packaging_engine.bom.models import blank_area_mm2
-
-    spec = make_spec(code)
-    dieline = render(spec)
-    min_x, min_y, max_x, max_y = dieline.bounds
-    expected = (max_x - min_x) * (max_y - min_y)
-    actual = blank_area_mm2(spec)
-    assert abs(actual - expected) <= 1.0, f"{code}: blank_area={actual:.1f} vs bounds={expected:.1f}"
 
 
 if __name__ == "__main__":  # pragma: no cover

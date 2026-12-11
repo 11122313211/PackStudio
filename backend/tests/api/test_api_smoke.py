@@ -409,3 +409,41 @@ def test_sweep_outputs_removes_expired_dirs(tmp_path, monkeypatch):
     assert removed == 1
     assert not old_dir.exists()
     assert (tmp_path / new_id).exists()
+
+
+def test_rejects_non_finite_and_negative_inputs_and_sets_security_headers(client):
+    """非有限数值（NaN/Inf）、负工艺参数必须被拒绝，且响应自带安全头。"""
+    health = client.get("/api/health")
+    assert health.headers.get("X-Content-Type-Options") == "nosniff"
+    assert health.headers.get("X-Frame-Options") == "SAMEORIGIN"
+    assert health.headers.get("Referrer-Policy") == "no-referrer"
+
+    bad_fold = client.get(
+        "/api/dieline/fold",
+        query_string={"model_code": "carton.box_v2.straight", "length": "nan", "width": "50", "height": "80"},
+    )
+    assert bad_fold.status_code == 400
+    assert bad_fold.get_json()["error"]["code"] == "INVALID_REQUEST"
+
+    neg_bleed = client.post(
+        "/api/dieline",
+        json=dict(_SPEC, bleed=-2.0),
+    )
+    assert neg_bleed.status_code == 422
+    assert neg_bleed.get_json()["error"]["code"] == "INVALID_SPEC"
+
+    bad_thresh = client.post(
+        "/api/icc/proof",
+        data={"file": (io.BytesIO(_png_bytes()), "snap.png"), "oog_threshold": "nan"},
+        content_type="multipart/form-data",
+    )
+    assert bad_thresh.status_code == 400
+    assert bad_thresh.get_json()["error"]["code"] == "INVALID_THRESHOLD"
+
+    bad_tol = client.post(
+        "/api/icc/verify",
+        data={"file": (io.BytesIO(b"CGATS.17\nBEGIN_DATA_FORMAT\nLAB_L\tLAB_A\tLAB_B\nEND_DATA_FORMAT\nBEGIN_DATA\n50\t0\t0\nEND_DATA\n"), "m.txt"), "tolerance": "-1"},
+        content_type="multipart/form-data",
+    )
+    assert bad_tol.status_code == 400
+    assert bad_tol.get_json()["error"]["code"] == "INVALID_TOLERANCE"
