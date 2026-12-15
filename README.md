@@ -10,7 +10,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](frontend/package.json)
 [![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)](frontend/vite.config.ts)
 [![Tests](https://img.shields.io/badge/Tests-510%2B%20Passed-22c55e)](#测试与质量保障)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
 </div>
 
@@ -184,4 +184,4 @@ npm run build
 
 欢迎提交 Issue 或 Pull Request！详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
-本项目基于 [MIT License](LICENSE) 开源发布。
+本项目基于 [GNU AGPL-3.0](LICENSE)（GNU Affero General Public License v3.0）开源发布。

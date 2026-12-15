@@ -2,6 +2,13 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范与 [语义化版本](https://semver.org/lang/zh-CN/) 约定。
 
+## [Unreleased]
+
+### 变更（Changed）
+- 开源协议由 MIT License 变更为 **GNU AGPL-3.0**（GNU Affero General Public License v3.0）。
+
+---
+
 ## [0.2.0] - 2026-12-11
 
 ### 变更（Changed）
